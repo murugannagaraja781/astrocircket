@@ -1483,7 +1483,7 @@ const TeamSelector = ({ label, value, onChange, groups = [], placeholder = "Sele
 };
 
 const MatchWizardDialog = (props) => {
-    const { open, onClose, groups, token, hideHeader = false, initialAnalysisMatch = null, onAnalysisMatchConsumed = null, onOpenPlayerChart = null } = props;
+    const { open, onClose, groups, setGroups, token, hideHeader = false, initialAnalysisMatch = null, onAnalysisMatchConsumed = null, onOpenPlayerChart = null } = props;
     const dispatch = useDispatch();
     const results = useSelector(state => state.predictions.matchResults);
     const playerPredictions = useSelector(state => state.predictions.playerPredictions);
@@ -1521,7 +1521,17 @@ const MatchWizardDialog = (props) => {
     const [completedRules, setCompletedRules] = useState([]);
 
     const appliedMatchIdRef = useRef(null);
+    const pendingRecalcChartRef = useRef(null);
     const [nowMs, setNowMs] = useState(() => Date.now());
+
+    // Impact Player Dialog State
+    const [impactDialogOpen, setImpactDialogOpen] = useState(false);
+    const [impactTargetTeamId, setImpactTargetTeamId] = useState('');
+    const [impactTargetTeamName, setImpactTargetTeamName] = useState('');
+    const [impactSearch, setImpactSearch] = useState('');
+    const [impactSearchResults, setImpactSearchResults] = useState([]);
+    const [impactSearching, setImpactSearching] = useState(false);
+    const [impactAddingId, setImpactAddingId] = useState(null);
 
     useEffect(() => {
         if (!open) return;
@@ -1614,22 +1624,119 @@ const MatchWizardDialog = (props) => {
         setExpandedRules(prev => ({ ...prev, [pid]: !prev[pid] }));
     };
 
-    // Update selected players when teams change
+    // Update selected players when teams change (auto-recalculate if triggered by Team Swap or Impact Player)
     useEffect(() => {
         const newSelected = [];
-        if (teamA) {
-            const grp = Array.isArray(groups) ? groups.find(g => g._id === teamA) : null;
-            if (grp && Array.isArray(grp.players)) newSelected.push(...grp.players.map(p => p?.id).filter(Boolean));
-        }
-        if (teamB) {
-            const grp = Array.isArray(groups) ? groups.find(g => g._id === teamB) : null;
-            if (grp && Array.isArray(grp.players)) newSelected.push(...grp.players.map(p => p?.id).filter(Boolean));
-        }
-        // Unique IDs
+        const grpA = Array.isArray(groups) ? groups.find(g => g._id === teamA) : null;
+        const grpB = Array.isArray(groups) ? groups.find(g => g._id === teamB) : null;
+        if (grpA && Array.isArray(grpA.players)) newSelected.push(...grpA.players.map(p => p?.id).filter(Boolean));
+        if (grpB && Array.isArray(grpB.players)) newSelected.push(...grpB.players.map(p => p?.id).filter(Boolean));
+
         setSelectedPlayers([...new Set(newSelected)]);
+
+        if (pendingRecalcChartRef.current && teamA && teamB) {
+            const chartToUse = pendingRecalcChartRef.current;
+            pendingRecalcChartRef.current = null;
+            const playersA = grpA?.players || [];
+            const playersB = grpB?.players || [];
+            dispatch(calculatePredictions({
+                players: [...playersA, ...playersB],
+                matchChart: chartToUse,
+                teamB_Ids: playersB.map(p => p.id),
+                teamAPlayers: playersA,
+                teamBPlayers: playersB,
+                batFirstTeam,
+                matchStartTime: matchDetails.time || '19:30'
+            }));
+            return;
+        }
+
         setMatchChart(null);
         dispatch(clearPredictions());
     }, [teamA, teamB, groups, setSelectedPlayers, dispatch]);
+
+    const handleSwapTeams = () => {
+        if (!teamA && !teamB) return;
+        const activeChart = matchChart || reduxMatchChart;
+        if (activeChart) {
+            pendingRecalcChartRef.current = activeChart;
+        }
+        const prevA = teamA;
+        const prevB = teamB;
+        setTeamA(prevB);
+        setTeamB(prevA);
+    };
+
+    // Debounced player search for Impact Player modal
+    useEffect(() => {
+        if (!impactDialogOpen) return;
+        const timer = setTimeout(async () => {
+            setImpactSearching(true);
+            try {
+                const authToken = token || localStorage.getItem('token');
+                const baseUrl = import.meta.env.VITE_BACKEND_URL || (typeof window !== 'undefined' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1' ? '' : 'http://localhost:5001');
+                const q = impactSearch.trim();
+                const url = q
+                    ? `${baseUrl}/api/players?search=${encodeURIComponent(q)}&limit=25`
+                    : `${baseUrl}/api/players?page=1&limit=25`;
+                const res = await axios.get(url, { headers: { 'x-auth-token': authToken } });
+                const list = Array.isArray(res.data?.players) ? res.data.players : (Array.isArray(res.data) ? res.data : []);
+                setImpactSearchResults(list);
+            } catch (err) {
+                console.error('Impact player search error:', err);
+            } finally {
+                setImpactSearching(false);
+            }
+        }, 300);
+        return () => clearTimeout(timer);
+    }, [impactDialogOpen, impactSearch, token]);
+
+    const handleOpenImpactDialog = (tId, tName) => {
+        setImpactTargetTeamId(tId);
+        setImpactTargetTeamName(tName);
+        setImpactSearch('');
+        setImpactDialogOpen(true);
+    };
+
+    const handleAddImpactPlayer = async (player) => {
+        if (!player || !impactTargetTeamId) return;
+        const grp = Array.isArray(groups) ? groups.find(g => g._id === impactTargetTeamId) : null;
+        if (!grp) return;
+
+        const pid = player.id || player._id;
+        setImpactAddingId(pid);
+        try {
+            const authToken = token || localStorage.getItem('token');
+            const baseUrl = import.meta.env.VITE_BACKEND_URL || (typeof window !== 'undefined' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1' ? '' : 'http://localhost:5001');
+            await axios.post(`${baseUrl}/api/groups/add`, {
+                groupName: grp.name,
+                playerIds: [pid]
+            }, { headers: { 'x-auth-token': authToken } });
+
+            const activeChart = matchChart || reduxMatchChart;
+            if (activeChart) {
+                pendingRecalcChartRef.current = activeChart;
+            }
+
+            if (typeof setGroups === 'function') {
+                setGroups(prev => prev.map(g => {
+                    if (g._id !== impactTargetTeamId) return g;
+                    const exists = (g.players || []).some(p => (p.id || p._id) === pid);
+                    if (exists) return g;
+                    return {
+                        ...g,
+                        players: [{ ...player, isImpactPlayer: true }, ...(g.players || [])]
+                    };
+                }));
+            }
+            setImpactDialogOpen(false);
+        } catch (err) {
+            console.error('Failed to add impact player:', err);
+            alert(err.response?.data?.msg || 'Failed to add Impact Player');
+        } finally {
+            setImpactAddingId(null);
+        }
+    };
 
     const handleTossToggle = () => {
         const nextBatFirst = batFirstTeam === 'teamA' ? 'teamB' : 'teamA';
@@ -1832,6 +1939,24 @@ const MatchWizardDialog = (props) => {
                             }}
                         >
                             Predict
+                        </Button>
+                        <Button
+                            variant="outlined"
+                            size="small"
+                            onClick={() => handleOpenImpactDialog(teamId, teamName)}
+                            sx={{
+                                height: 24,
+                                fontSize: '0.65rem',
+                                px: 1,
+                                borderColor: '#7C3AED',
+                                color: '#7C3AED',
+                                '&:hover': { bgcolor: 'rgba(124, 58, 237, 0.08)', borderColor: '#6D28D9' },
+                                borderRadius: '12px',
+                                textTransform: 'none',
+                                fontWeight: 'bold'
+                            }}
+                        >
+                            + Impact
                         </Button>
                     </Box>
                     {results && (
@@ -2190,6 +2315,19 @@ const MatchWizardDialog = (props) => {
 
                                                                         {p.name}
                                                                     </Typography>
+                                                                    {p.isImpactPlayer && (
+                                                                        <Chip
+                                                                            size="small"
+                                                                            label="IMPACT"
+                                                                            sx={{
+                                                                                height: 17,
+                                                                                fontSize: '0.56rem',
+                                                                                fontWeight: 900,
+                                                                                bgcolor: '#7C3AED',
+                                                                                color: '#fff'
+                                                                            }}
+                                                                        />
+                                                                    )}
                                                                     {hasLiveLagna && (
                                                                         <Chip
                                                                             size="small"
@@ -2424,9 +2562,36 @@ const MatchWizardDialog = (props) => {
                                         <Typography variant="subtitle2" fontWeight="900" sx={{ color: '#FF6F00', display: 'flex', alignItems: 'center', gap: 0.8, fontSize: '0.8rem' }}>
                                             🏏 Team Selection
                                         </Typography>
-                                        <Typography variant="caption" sx={{ color: '#E65100', fontWeight: 'bold', bgcolor: 'white', px: 0.8, py: 0.2, borderRadius: '4px', border: '1px solid #FFCC80', fontSize: '0.7rem' }}>
-                                            {teamA && teamB ? 'Ready' : 'Choose 2'}
-                                        </Typography>
+                                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6 }}>
+                                            {(teamA || teamB) && (
+                                                <Tooltip title="Swap Team A & Team B (Auto Recalculate)" arrow>
+                                                    <Button
+                                                        size="small"
+                                                        variant="outlined"
+                                                        onClick={handleSwapTeams}
+                                                        startIcon={<SwapHorizIcon sx={{ fontSize: 14 }} />}
+                                                        sx={{
+                                                            height: 22,
+                                                            minWidth: 0,
+                                                            px: 0.8,
+                                                            fontSize: '0.65rem',
+                                                            fontWeight: 800,
+                                                            textTransform: 'none',
+                                                            borderRadius: '6px',
+                                                            borderColor: '#FF6F00',
+                                                            color: '#E65100',
+                                                            bgcolor: 'white',
+                                                            '&:hover': { bgcolor: 'rgba(255, 111, 0, 0.1)' }
+                                                        }}
+                                                    >
+                                                        Swap
+                                                    </Button>
+                                                </Tooltip>
+                                            )}
+                                            <Typography variant="caption" sx={{ color: '#E65100', fontWeight: 'bold', bgcolor: 'white', px: 0.8, py: 0.2, borderRadius: '4px', border: '1px solid #FFCC80', fontSize: '0.7rem' }}>
+                                                {teamA && teamB ? 'Ready' : 'Choose 2'}
+                                            </Typography>
+                                        </Box>
                                     </Box>
 
                                     {/* Team Selectors - Compact Side-by-Side Duel Row */}
@@ -2441,15 +2606,22 @@ const MatchWizardDialog = (props) => {
                                             />
                                         </Box>
 
-                                        <Box sx={{
-                                            width: 24, height: 24, borderRadius: '50%',
-                                            display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                            background: visionPro.gradientPrimary, color: 'white',
-                                            boxShadow: '0 2px 6px rgba(255, 111, 0, 0.3)',
-                                            flexShrink: 0
-                                        }}>
-                                            <Typography variant="caption" fontWeight="900" sx={{ fontSize: '0.62rem' }}>VS</Typography>
-                                        </Box>
+                                        <Tooltip title="Swap Team A & Team B" arrow>
+                                            <IconButton
+                                                size="small"
+                                                onClick={handleSwapTeams}
+                                                sx={{
+                                                    width: 26, height: 26, borderRadius: '50%',
+                                                    background: visionPro.gradientPrimary, color: 'white',
+                                                    boxShadow: '0 2px 6px rgba(255, 111, 0, 0.3)',
+                                                    flexShrink: 0,
+                                                    '&:hover': { transform: 'scale(1.1)' },
+                                                    transition: 'transform 0.15s ease'
+                                                }}
+                                            >
+                                                <SwapHorizIcon sx={{ fontSize: 16 }} />
+                                            </IconButton>
+                                        </Tooltip>
 
                                         <Box sx={{ flex: 1, minWidth: 0 }}>
                                             <TeamSelector
@@ -2641,6 +2813,116 @@ const MatchWizardDialog = (props) => {
                     )}
                 </Box>
             </Box>
+
+            {/* ADD IMPACT PLAYER DIALOG */}
+            <Dialog
+                open={impactDialogOpen}
+                onClose={() => setImpactDialogOpen(false)}
+                maxWidth="sm"
+                fullWidth
+                sx={{ zIndex: 1450 }}
+                PaperProps={{ sx: { borderRadius: '16px' } }}
+            >
+                <DialogTitle sx={{
+                    background: 'linear-gradient(90deg, #6D28D9 0%, #7C3AED 100%)',
+                    color: 'white',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    py: 1.5
+                }}>
+                    <Typography variant="subtitle1" fontWeight="900">
+                        ⚡ Add Impact Player • {impactTargetTeamName}
+                    </Typography>
+                    <IconButton onClick={() => setImpactDialogOpen(false)} size="small" sx={{ color: 'white' }}>
+                        <CloseIcon fontSize="small" />
+                    </IconButton>
+                </DialogTitle>
+                <DialogContent sx={{ p: 2, bgcolor: '#FAF9FF' }}>
+                    <TextField
+                        fullWidth
+                        size="small"
+                        autoFocus
+                        placeholder="Search player name, place, or role..."
+                        value={impactSearch}
+                        onChange={(e) => setImpactSearch(e.target.value)}
+                        sx={{ mt: 0.5, mb: 2, bgcolor: 'white' }}
+                        InputProps={{
+                            startAdornment: (
+                                <InputAdornment position="start">
+                                    <SearchIcon sx={{ color: '#7C3AED' }} />
+                                </InputAdornment>
+                            )
+                        }}
+                    />
+
+                    {impactSearching ? (
+                        <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
+                            <CircularProgress size={28} sx={{ color: '#7C3AED' }} />
+                        </Box>
+                    ) : impactSearchResults.length === 0 ? (
+                        <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', py: 4 }}>
+                            No players found. Try another name.
+                        </Typography>
+                    ) : (
+                        <List sx={{ maxHeight: 360, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 0.8 }}>
+                            {impactSearchResults.map((p) => {
+                                const pid = p.id || p._id;
+                                const targetGrp = Array.isArray(groups) ? groups.find(g => g._id === impactTargetTeamId) : null;
+                                const alreadyInTeam = Boolean(targetGrp?.players?.some(ep => (ep.id || ep._id) === pid));
+
+                                return (
+                                    <ListItem
+                                        key={pid}
+                                        sx={{
+                                            bgcolor: 'white',
+                                            borderRadius: '10px',
+                                            border: '1px solid rgba(124, 58, 237, 0.15)',
+                                            px: 1.5,
+                                            py: 0.8
+                                        }}
+                                        secondaryAction={
+                                            <Button
+                                                size="small"
+                                                variant={alreadyInTeam ? 'outlined' : 'contained'}
+                                                disabled={alreadyInTeam || impactAddingId !== null}
+                                                onClick={() => handleAddImpactPlayer(p)}
+                                                sx={{
+                                                    borderRadius: '8px',
+                                                    textTransform: 'none',
+                                                    fontWeight: 'bold',
+                                                    bgcolor: alreadyInTeam ? 'transparent' : '#7C3AED',
+                                                    '&:hover': { bgcolor: alreadyInTeam ? 'transparent' : '#6D28D9' }
+                                                }}
+                                            >
+                                                {alreadyInTeam ? 'Added' : (impactAddingId === pid ? 'Adding...' : '+ Add')}
+                                            </Button>
+                                        }
+                                    >
+                                        <ListItemIcon sx={{ minWidth: 36 }}>
+                                            <Avatar src={p.profile} sx={{ width: 30, height: 30, fontSize: 12, bgcolor: '#EDE9FE', color: '#5B21B6' }}>
+                                                {p.name?.[0]}
+                                            </Avatar>
+                                        </ListItemIcon>
+                                        <ListItemText
+                                            primary={
+                                                <Typography variant="body2" fontWeight="bold" color="#1E293B">
+                                                    {getRoleIcon(p.role)} {p.name}
+                                                </Typography>
+                                            }
+                                            secondary={
+                                                <Typography variant="caption" color="text.secondary">
+                                                    {p.role || 'Player'} {p.dob ? `• ${p.dob}` : ''} {p.birthPlace ? `• ${p.birthPlace}` : ''}
+                                                </Typography>
+                                            }
+                                        />
+                                    </ListItem>
+                                );
+                            })}
+                        </List>
+                    )}
+                </DialogContent>
+            </Dialog>
 
             {/* MATCH CHART POPUP */}
             {matchChart && (
@@ -3873,6 +4155,7 @@ const UserDashboard = ({ hideHeader = false, initialAnalysisMatch = null, onAnal
                             open={matchWizardOpen}
                             onClose={() => setMatchWizardOpen(false)}
                             groups={groups}
+                            setGroups={setGroups}
                             token={token}
                             hideHeader={hideHeader}
                             teamA={teamA}
