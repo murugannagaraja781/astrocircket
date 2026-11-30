@@ -12,6 +12,7 @@ const {
     getReviewRequiredPlayers,
     resolvePlayerReview,
     getLiveMatches,
+    getLiveMatchScore,
     clearLiveSquadCache
 } = require('../controllers/playerController');
 const multer = require('multer');
@@ -37,6 +38,7 @@ apiRouter.post('/merge-duplicates', async (req, res) => {
 apiRouter.get('/review-list', getReviewRequiredPlayers);
 apiRouter.post('/resolve-review/:id', resolvePlayerReview);
 apiRouter.get('/live-matches', getLiveMatches);
+apiRouter.get('/live-score/:matchId', getLiveMatchScore);
 apiRouter.get('/', getPlayers);
 apiRouter.get('/:id', getPlayerById);
 apiRouter.put('/:id', upload.single('image'), updatePlayer);

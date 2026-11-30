@@ -816,11 +816,22 @@ const PlayerDetailPanel = ({ player, matchChart, initialTab = 0, hideHeader = fa
 
             {tabIndex === 0 && (
                 <Grid container spacing={2} justifyContent="center">
-                    <Grid item xs={12} md={8} lg={6}>
-                        {/* Rasi Chart Component with Dignity Colors */}
-                        <RasiChart
-                            data={chartData}
-                        />
+                    <Grid item xs={12} md={10} lg={9}>
+                        {/* Rasi & Navamsa Charts Side-by-Side */}
+                        <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 3 }}>
+                            <Box sx={{ textAlign: 'center' }}>
+                                <Typography variant="caption" fontWeight="900" sx={{ color: '#E65100', display: 'block', mb: 0.5 }}>
+                                    ராசி கட்டம் (RASI)
+                                </Typography>
+                                <RasiChart data={chartData} chartType="rasi" />
+                            </Box>
+                            <Box sx={{ textAlign: 'center' }}>
+                                <Typography variant="caption" fontWeight="900" sx={{ color: '#6D28D9', display: 'block', mb: 0.5 }}>
+                                    நவாம்ச கட்டம் (NAVAMSA)
+                                </Typography>
+                                <RasiChart data={chartData} chartType="navamsa" />
+                            </Box>
+                        </Box>
                         {/* Summary Table */}
                         <Box sx={{ mt: 3 }}>
                             <TableContainer component={Paper} elevation={0} sx={{ borderRadius: '12px', border: '1px solid rgba(255, 111, 0, 0.2)' }}>
@@ -1532,6 +1543,87 @@ const MatchWizardDialog = (props) => {
     const [impactSearchResults, setImpactSearchResults] = useState([]);
     const [impactSearching, setImpactSearching] = useState(false);
     const [impactAddingId, setImpactAddingId] = useState(null);
+
+    // Live Score (Current Batsmen & Bowler) State for Left Sidebar + H2H
+    const [liveCricbuzzId, setLiveCricbuzzId] = useState('');
+    const [liveMatchesList, setLiveMatchesList] = useState([]);
+    const [liveScoreInfo, setLiveScoreInfo] = useState(null);
+    const [liveScoreLoading, setLiveScoreLoading] = useState(false);
+
+    const fetchLiveScoreForMatch = async (cbId) => {
+        if (!cbId) return;
+        setLiveScoreLoading(true);
+        try {
+            const authToken = token || localStorage.getItem('token');
+            const baseUrl = import.meta.env.VITE_BACKEND_URL || (typeof window !== 'undefined' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1' ? '' : 'http://localhost:5001');
+            const res = await axios.get(`${baseUrl}/api/players/live-score/${cbId}`, {
+                headers: { 'x-auth-token': authToken }
+            });
+            if (res.data?.status === 'success') {
+                const bats = Array.isArray(res.data.current_batsmen) ? res.data.current_batsmen : [];
+                setLiveScoreInfo({
+                    score: res.data.score && res.data.score !== 'score not found' ? res.data.score : '',
+                    striker: bats[0]?.name && bats[0].name !== 'score not found' ? bats[0].name : '',
+                    strikerScore: bats[0]?.score && bats[0].score !== 'score not found' ? bats[0].score : '',
+                    nonStriker: bats[1]?.name && bats[1].name !== 'score not found' ? bats[1].name : '',
+                    nonStrikerScore: bats[1]?.score && bats[1].score !== 'score not found' ? bats[1].score : '',
+                    bowler: res.data.current_bowler?.name && res.data.current_bowler.name !== 'score not found' ? res.data.current_bowler.name : ''
+                });
+            }
+        } catch (err) {
+            console.warn('Live score fetch error:', err.message);
+        } finally {
+            setLiveScoreLoading(false);
+        }
+    };
+
+    // Capture Cricbuzz ID if opened from Live Match Sync, or load live matches list
+    useEffect(() => {
+        if (!open) {
+            setLiveCricbuzzId('');
+            setLiveScoreInfo(null);
+            return;
+        }
+        if (initialAnalysisMatch?.matchId) {
+            setLiveCricbuzzId(String(initialAnalysisMatch.matchId));
+        }
+        const loadLiveList = async () => {
+            try {
+                const authToken = token || localStorage.getItem('token');
+                const baseUrl = import.meta.env.VITE_BACKEND_URL || (typeof window !== 'undefined' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1' ? '' : 'http://localhost:5001');
+                const res = await axios.get(`${baseUrl}/api/players/live-matches`, {
+                    headers: { 'x-auth-token': authToken }
+                });
+                const list = (res.data?.matches || []).filter(m => m.status === 'live');
+                setLiveMatchesList(list);
+            } catch (_) {}
+        };
+        loadLiveList();
+    }, [open, initialAnalysisMatch, token]);
+
+    // Auto-match live Cricbuzz match by selected Team A / Team B names if not already set
+    useEffect(() => {
+        if (!open || liveCricbuzzId || !teamA || !teamB || liveMatchesList.length === 0) return;
+        const nameA = (groups.find(g => g._id === teamA)?.name || '').toLowerCase();
+        const nameB = (groups.find(g => g._id === teamB)?.name || '').toLowerCase();
+        const matched = liveMatchesList.find(m => {
+            const t = (m.title || '').toLowerCase();
+            const partA = nameA.split('(')[0].trim();
+            const partB = nameB.split('(')[0].trim();
+            return (partA && t.includes(partA)) || (partB && t.includes(partB));
+        });
+        if (matched?.match_id) {
+            setLiveCricbuzzId(String(matched.match_id));
+        }
+    }, [open, liveCricbuzzId, teamA, teamB, groups, liveMatchesList]);
+
+    // Fetch live score immediately & refresh every 30s
+    useEffect(() => {
+        if (!open || !liveCricbuzzId) return;
+        fetchLiveScoreForMatch(liveCricbuzzId);
+        const timer = setInterval(() => fetchLiveScoreForMatch(liveCricbuzzId), 30000);
+        return () => clearInterval(timer);
+    }, [open, liveCricbuzzId]);
 
     useEffect(() => {
         if (!open) return;
@@ -2462,7 +2554,7 @@ const MatchWizardDialog = (props) => {
                         </Box>
                     </Box>
 
-                    {/* Middle: Active Match Badge */}
+                    {/* Middle: Active Match Badge + Live Score */}
                     {teamA && teamB && (
                         <Box sx={{ display: { xs: 'none', md: 'flex' }, alignItems: 'center', gap: 1, bgcolor: '#FFF8E1', px: 1.5, py: 0.3, borderRadius: '20px', border: '1px solid #FFE082' }}>
                             <Typography variant="body2" fontWeight="bold" sx={{ color: '#E65100', fontSize: '0.8rem' }}>
@@ -2472,6 +2564,13 @@ const MatchWizardDialog = (props) => {
                             <Typography variant="body2" fontWeight="bold" sx={{ color: '#E65100', fontSize: '0.8rem' }}>
                                 {groups.find(g => g._id === teamB)?.name || 'Team B'}
                             </Typography>
+                            {liveScoreInfo?.score && (
+                                <Chip
+                                    size="small"
+                                    label={`🔴 ${liveScoreInfo.score}`}
+                                    sx={{ bgcolor: '#ECFDF5', color: '#059669', border: '1px solid #10B981', fontWeight: 900, fontSize: '0.7rem', height: 20 }}
+                                />
+                            )}
                         </Box>
                     )}
 
@@ -2539,6 +2638,7 @@ const MatchWizardDialog = (props) => {
                             onPredictionComplete={handleMatchReady}
                             token={token}
                             rightSlot={
+                                <Box>
                                 <Paper elevation={0} sx={{
                                     p: 1.2,
                                     bgcolor: '#FFFBF5',
@@ -2633,7 +2733,210 @@ const MatchWizardDialog = (props) => {
                                             />
                                         </Box>
                                     </Box>
-                                </Paper>
+                                    </Paper>
+
+                                    {/* LIVE BATSMEN & BOWLER (AUTO-FETCH H2H CARD) */}
+                                    <Paper elevation={0} sx={{
+                                        p: 1.2,
+                                        mt: 1,
+                                        bgcolor: '#F0FDF4',
+                                        borderRadius: '12px',
+                                        border: '1px solid rgba(16, 185, 129, 0.3)',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        gap: 0.7
+                                    }}>
+                                        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 0.5 }}>
+                                            <Typography variant="caption" fontWeight="900" sx={{ color: '#065F46', fontSize: '0.75rem' }}>
+                                                🔴 Live Batsmen & Bowler
+                                            </Typography>
+                                            <Button
+                                                size="small"
+                                                variant="text"
+                                                disabled={!liveCricbuzzId || liveScoreLoading}
+                                                onClick={() => fetchLiveScoreForMatch(liveCricbuzzId)}
+                                                sx={{ minWidth: 0, px: 0.6, py: 0.1, fontSize: '0.65rem', fontWeight: 'bold', color: '#059669', textTransform: 'none' }}
+                                            >
+                                                {liveScoreLoading ? 'Syncing...' : '🔄 Fetch'}
+                                            </Button>
+                                        </Box>
+
+                                        {liveMatchesList.length > 0 && (
+                                            <Select
+                                                size="small"
+                                                displayEmpty
+                                                value={liveCricbuzzId}
+                                                onChange={(e) => setLiveCricbuzzId(e.target.value)}
+                                                sx={{ fontSize: '0.7rem', bgcolor: 'white', height: 28 }}
+                                            >
+                                                <MenuItem value="" sx={{ fontSize: '0.72rem' }}>Select Live Match...</MenuItem>
+                                                {liveMatchesList.map(m => (
+                                                    <MenuItem key={m.match_id} value={String(m.match_id)} sx={{ fontSize: '0.72rem' }}>
+                                                        {m.title?.split(',')[0] || m.match_id}
+                                                    </MenuItem>
+                                                ))}
+                                            </Select>
+                                        )}
+
+                                        {liveScoreInfo ? (() => {
+                                            const findLiveAstro = (rawName) => {
+                                                if (!rawName || !Array.isArray(groups)) return null;
+                                                const clean = rawName.replace(/\(.*?\)/g, '').replace(/\*/g, '').trim().toLowerCase();
+                                                if (!clean || clean === 'score not found') return null;
+                                                const pool = [
+                                                    ...(groups.find(g => g._id === teamA)?.players || []),
+                                                    ...(groups.find(g => g._id === teamB)?.players || [])
+                                                ];
+                                                const norm = (n) => (n || '').replace(/\(.*?\)/g, '').trim().toLowerCase();
+                                                let matchP = pool.find(p => norm(p.name) === clean)
+                                                    || pool.find(p => norm(p.name).includes(clean) || clean.includes(norm(p.name)));
+                                                if (!matchP) {
+                                                    const parts = clean.split(/\s+/).filter(w => w.length > 1);
+                                                    if (parts.length >= 2) {
+                                                        matchP = pool.find(p => norm(p.name).includes(parts[0]) && norm(p.name).includes(parts[parts.length - 1]));
+                                                    }
+                                                }
+                                                if (!matchP) {
+                                                    const longParts = clean.split(/\s+/).filter(w => w.length > 2);
+                                                    const last = longParts[longParts.length - 1];
+                                                    if (last) {
+                                                        const re = new RegExp(`\\b${last.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+                                                        matchP = pool.find(p => re.test(norm(p.name)));
+                                                    }
+                                                }
+                                                if (!matchP) return null;
+                                                const pred = playerPredictions?.[matchP.id] || playerPredictions?.[matchP._id];
+                                                return { player: matchP, bat: pred?.bat?.score, bowl: pred?.bowl?.score };
+                                            };
+
+                                            const strAstro = findLiveAstro(liveScoreInfo.striker);
+                                            const nonStrAstro = findLiveAstro(liveScoreInfo.nonStriker);
+                                            const bowlAstro = findLiveAstro(liveScoreInfo.bowler);
+
+                                            const calcShare = (batPts, bowlPts) => {
+                                                const s1 = Math.max(0, (batPts ?? 0) + 10);
+                                                const s2 = Math.max(0, (bowlPts ?? 0) + 10);
+                                                const total = s1 + s2;
+                                                if (total === 0) return { batPct: 50, bowlPct: 50 };
+                                                const batPct = Math.round((s1 / total) * 100);
+                                                return { batPct, bowlPct: 100 - batPct };
+                                            };
+
+                                            const shortName = (n) => {
+                                                if (!n || n === 'score not found') return '-';
+                                                const parts = n.replace(/\(.*?\)/g, '').trim().split(/\s+/);
+                                                return parts.length > 1 ? parts[parts.length - 1] : parts[0];
+                                            };
+
+                                            const sPts = strAstro?.bat ?? null;
+                                            const nsPts = nonStrAstro?.bat ?? null;
+                                            const bPts = bowlAstro?.bowl ?? null;
+                                            const hasStrH2H = sPts !== null && bPts !== null;
+                                            const hasNonStrH2H = Boolean(liveScoreInfo.nonStriker) && nsPts !== null && bPts !== null;
+                                            const strShare = hasStrH2H ? calcShare(sPts, bPts) : null;
+                                            const nonStrShare = hasNonStrH2H ? calcShare(nsPts, bPts) : null;
+
+                                            return (
+                                                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, bgcolor: 'white', p: 0.9, borderRadius: '8px', border: '1px solid rgba(16,185,129,0.2)' }}>
+                                                    {liveScoreInfo.score && (
+                                                        <Typography variant="caption" fontWeight="900" sx={{ color: '#059669', fontSize: '0.74rem' }}>
+                                                            🏏 {liveScoreInfo.score}
+                                                        </Typography>
+                                                    )}
+                                                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 0.5 }}>
+                                                        <Typography variant="caption" sx={{ color: '#1E293B', fontSize: '0.7rem', fontWeight: 600 }}>
+                                                            ⚡ <b>{liveScoreInfo.striker || '-'}</b> {liveScoreInfo.strikerScore ? `(${liveScoreInfo.strikerScore})` : ''}
+                                                        </Typography>
+                                                        {strAstro?.bat !== undefined && (
+                                                            <Chip size="small" label={`B:${strAstro.bat}`} sx={{ height: 16, fontSize: '0.58rem', fontWeight: 800, bgcolor: strAstro.bat > 0 ? '#DCFCE7' : '#F1F5F9', color: strAstro.bat > 0 ? '#166534' : '#475569' }} />
+                                                        )}
+                                                    </Box>
+                                                    {liveScoreInfo.nonStriker && (
+                                                        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 0.5 }}>
+                                                            <Typography variant="caption" sx={{ color: '#475569', fontSize: '0.7rem' }}>
+                                                                🏃 <b>{liveScoreInfo.nonStriker}</b> {liveScoreInfo.nonStrikerScore ? `(${liveScoreInfo.nonStrikerScore})` : ''}
+                                                            </Typography>
+                                                            {nonStrAstro?.bat !== undefined && (
+                                                                <Chip size="small" label={`B:${nonStrAstro.bat}`} sx={{ height: 16, fontSize: '0.58rem', fontWeight: 800, bgcolor: nonStrAstro.bat > 0 ? '#DCFCE7' : '#F1F5F9', color: nonStrAstro.bat > 0 ? '#166534' : '#475569' }} />
+                                                            )}
+                                                        </Box>
+                                                    )}
+                                                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 0.5 }}>
+                                                        <Typography variant="caption" sx={{ color: '#7C3AED', fontSize: '0.7rem', fontWeight: 600 }}>
+                                                            🥎 <b>{liveScoreInfo.bowler || '-'}</b>
+                                                        </Typography>
+                                                        {bowlAstro?.bowl !== undefined && (
+                                                            <Chip size="small" label={`Bo:${bowlAstro.bowl}`} sx={{ height: 16, fontSize: '0.58rem', fontWeight: 800, bgcolor: bowlAstro.bowl > 0 ? '#EDE9FE' : '#F1F5F9', color: bowlAstro.bowl > 0 ? '#5B21B6' : '#475569' }} />
+                                                        )}
+                                                    </Box>
+
+                                                    {(hasStrH2H || hasNonStrH2H) ? (
+                                                        <Box sx={{ mt: 0.4, pt: 0.5, borderTop: '1px dashed rgba(0,0,0,0.08)', display: 'flex', flexDirection: 'column', gap: 0.6 }}>
+                                                            {hasStrH2H && (
+                                                                <Box>
+                                                                    <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.2 }}>
+                                                                        <Typography variant="caption" sx={{ fontSize: '0.6rem', fontWeight: 800, color: '#059669' }}>
+                                                                            ⚡ {shortName(liveScoreInfo.striker)} {strShare.batPct}%
+                                                                        </Typography>
+                                                                        <Typography variant="caption" sx={{ fontSize: '0.6rem', fontWeight: 800, color: '#7C3AED' }}>
+                                                                            🥎 {shortName(liveScoreInfo.bowler)} {strShare.bowlPct}%
+                                                                        </Typography>
+                                                                    </Box>
+                                                                    <Box sx={{ height: 5, borderRadius: 3, bgcolor: '#EDE9FE', overflow: 'hidden', display: 'flex' }}>
+                                                                        <Box sx={{ width: `${strShare.batPct}%`, bgcolor: '#10B981', transition: 'width 0.3s ease' }} />
+                                                                    </Box>
+                                                                </Box>
+                                                            )}
+                                                            {hasNonStrH2H && (
+                                                                <Box>
+                                                                    <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.2 }}>
+                                                                        <Typography variant="caption" sx={{ fontSize: '0.6rem', fontWeight: 800, color: '#2563EB' }}>
+                                                                            🏃 {shortName(liveScoreInfo.nonStriker)} {nonStrShare.batPct}%
+                                                                        </Typography>
+                                                                        <Typography variant="caption" sx={{ fontSize: '0.6rem', fontWeight: 800, color: '#7C3AED' }}>
+                                                                            🥎 {shortName(liveScoreInfo.bowler)} {nonStrShare.bowlPct}%
+                                                                        </Typography>
+                                                                    </Box>
+                                                                    <Box sx={{ height: 5, borderRadius: 3, bgcolor: '#EDE9FE', overflow: 'hidden', display: 'flex' }}>
+                                                                        <Box sx={{ width: `${nonStrShare.batPct}%`, bgcolor: '#3B82F6', transition: 'width 0.3s ease' }} />
+                                                                    </Box>
+                                                                </Box>
+                                                            )}
+                                                        </Box>
+                                                    ) : (
+                                                        liveScoreInfo.bowler && liveScoreInfo.bowler !== 'score not found' && (
+                                                            <Typography variant="caption" sx={{ fontSize: '0.6rem', color: '#94A3B8', pt: 0.3, borderTop: '1px dashed rgba(0,0,0,0.06)' }}>
+                                                                * Click Predict Match / check bowler in squad for H2H %
+                                                            </Typography>
+                                                        )
+                                                    )}
+                                                </Box>
+                                            );
+                                        })() : (
+                                            <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.68rem' }}>
+                                                {liveCricbuzzId ? 'Fetching live crease players...' : 'Select a live match to auto-fetch batsmen & bowler.'}
+                                            </Typography>
+                                        )}
+
+                                        <Button
+                                            size="small"
+                                            variant="contained"
+                                            disabled={!teamA || !teamB}
+                                            onClick={() => setActiveInningsTab('H2H')}
+                                            sx={{
+                                                height: 26,
+                                                fontSize: '0.7rem',
+                                                fontWeight: 800,
+                                                borderRadius: '8px',
+                                                textTransform: 'none',
+                                                bgcolor: '#059669',
+                                                '&:hover': { bgcolor: '#047857' }
+                                            }}
+                                        >
+                                            ⚔️ Show Head-to-Head
+                                        </Button>
+                                    </Paper>
+                                </Box>
                             }
                         />
                     </Box>
@@ -2761,6 +3064,10 @@ const MatchWizardDialog = (props) => {
                                     matchDate={matchDetails?.date || new Date().toISOString().split('T')[0]}
                                     matchIstTime={matchDetails?.istTime || matchDetails?.time || '19:30'}
                                     matchVenue={matchDetails?.location || ''}
+                                    liveStrikerName={liveScoreInfo?.striker || ''}
+                                    liveNonStrikerName={liveScoreInfo?.nonStriker || ''}
+                                    liveBowlerName={liveScoreInfo?.bowler || ''}
+                                    liveScoreText={liveScoreInfo?.score || ''}
                                     token={token}
                                 />
                             ) : (
@@ -3006,8 +3313,8 @@ const MatchWizardDialog = (props) => {
                             </table>
                         </Paper>
 
-                        {/* RASI CHART WITH DIGNITY COLORS */}
-                        <Box sx={{ mt: 2, display: 'flex', justifyContent: 'center' }}>
+                        {/* RASI & NAVAMSA CHARTS SIDE-BY-SIDE */}
+                        <Box sx={{ mt: 2, display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 2 }}>
                             <Box sx={{
                                 border: '2px solid #059669',
                                 borderRadius: 2,
@@ -3053,6 +3360,24 @@ const MatchWizardDialog = (props) => {
                                         return { houses };
                                     })()}
                                     planetsData={matchChart.planets}
+                                    style={{ width: '280px' }}
+                                />
+                            </Box>
+
+                            <Box sx={{
+                                border: '2px solid #7C3AED',
+                                borderRadius: 2,
+                                p: 1,
+                                bgcolor: '#fff',
+                                boxShadow: '0 4px 12px rgba(0,0,0,0.1)'
+                            }}>
+                                <Typography variant="caption" fontWeight="bold" sx={{ display: 'block', textAlign: 'center', mb: 1, color: '#5B21B6' }}>
+                                    🔮 நவாம்ச கட்டம் (NAVAMSA)
+                                </Typography>
+                                <RasiChart
+                                    data={matchChart}
+                                    planetsData={matchChart.planets}
+                                    chartType="navamsa"
                                     style={{ width: '280px' }}
                                 />
                             </Box>

@@ -1136,6 +1136,21 @@ const getLiveMatches = async (req, res) => {
     }
 };
 
+// Fetch live score, current batsmen & current bowler for a specific match
+const getLiveMatchScore = async (req, res) => {
+    try {
+        const matchId = req.params.matchId || req.query.matchId;
+        if (!matchId) {
+            return res.status(400).json({ msg: 'Match ID is required' });
+        }
+        const data = await liveScoreService.fetchScore(matchId);
+        res.json(data);
+    } catch (err) {
+        console.error('Live Score fetch error:', err.message);
+        res.status(500).json({ msg: 'Failed to fetch live match score', error: err.message });
+    }
+};
+
 // Manually clear in-memory Cricbuzz squad cache
 const clearLiveSquadCache = async (req, res) => {
     try {
@@ -1167,5 +1182,6 @@ module.exports = {
     getReviewRequiredPlayers,
     resolvePlayerReview,
     getLiveMatches,
+    getLiveMatchScore,
     clearLiveSquadCache
 };

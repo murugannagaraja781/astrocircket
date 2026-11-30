@@ -403,8 +403,14 @@ const fetchScore = async (matchId) => {
         }
 
         const pageText = clean($.text());
-        const bowlerMatch = pageText.match(/Bowler.*?([A-Za-z.'\- ]+?)\s+\d+\s+\d+/i);
-        const bowlerName = bowlerMatch ? clean(bowlerMatch[1]) : 'score not found';
+        let bowlerName = 'score not found';
+        const bowlerMatch = pageText.match(/Bowler(?:\s*O\s*M\s*R\s*W(?:\s*ECO)?)?\s*([A-Za-z][A-Za-z.'\- ]{2,}?)(?=\s*(?:\*|View\s+match|View\s+profile|\d))/i);
+        if (bowlerMatch) {
+            const candidate = clean(bowlerMatch[1]).replace(/\b(O|M|R|W|ECO)\b/g, '').replace(/\*+$/g, '').trim();
+            if (candidate.length >= 3) {
+                bowlerName = candidate;
+            }
+        }
 
         return {
             status: 'success',

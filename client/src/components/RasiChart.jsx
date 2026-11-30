@@ -240,7 +240,14 @@ export const getDignityColor = (planetName, signId, planetObj = null, planetsDat
     return '#111827'; // Dark Gray default
 };
 
-const RasiChart = ({ data, style = {}, planetsData = null }) => {
+export const getNavamsaSignId = (lon) => {
+    if (typeof lon !== 'number' || isNaN(lon)) return null;
+    const norm = ((lon % 360) + 360) % 360;
+    return (Math.floor((norm * 9) / 30) % 12) + 1;
+};
+
+const RasiChart = ({ data, style = {}, planetsData = null, chartType = 'rasi' }) => {
+    const isNavamsa = chartType === 'navamsa';
     // Universal Chart Normalization
     const normalizedChart = useMemo(() => {
         const raw = (data && Object.keys(data).length > 0) ? (data.data || data) : null;
@@ -289,21 +296,27 @@ const RasiChart = ({ data, style = {}, planetsData = null }) => {
 
         // 1. Find Ascendant / Lagna Sign ID
         let ascSignId = null;
-        if (raw.ascendant) {
-            if (typeof raw.ascendant === 'number') ascSignId = getSignId(raw.ascendant);
-            else if (raw.ascendant.sign) ascSignId = getSignId(raw.ascendant.sign);
-            else if (raw.ascendant.signNumber) ascSignId = Number(raw.ascendant.signNumber);
-            else if (raw.ascendant.id) ascSignId = Number(raw.ascendant.id);
-            else if (raw.ascendant.name) ascSignId = getSignId(raw.ascendant.name);
-            else if (raw.ascendant.tamil) ascSignId = getSignId(raw.ascendant.tamil);
-            else if (typeof raw.ascendant.longitude === 'number') ascSignId = getSignId(raw.ascendant.longitude);
+        if (isNavamsa) {
+            if (typeof raw.ascendant === 'number') ascSignId = getNavamsaSignId(raw.ascendant);
+            else if (typeof raw.ascendant?.longitude === 'number') ascSignId = getNavamsaSignId(raw.ascendant.longitude);
+            else if (raw.navamsa?.ascendant) ascSignId = getSignId(raw.navamsa.ascendant);
+        } else {
+            if (raw.ascendant) {
+                if (typeof raw.ascendant === 'number') ascSignId = getSignId(raw.ascendant);
+                else if (raw.ascendant.sign) ascSignId = getSignId(raw.ascendant.sign);
+                else if (raw.ascendant.signNumber) ascSignId = Number(raw.ascendant.signNumber);
+                else if (raw.ascendant.id) ascSignId = Number(raw.ascendant.id);
+                else if (raw.ascendant.name) ascSignId = getSignId(raw.ascendant.name);
+                else if (raw.ascendant.tamil) ascSignId = getSignId(raw.ascendant.tamil);
+                else if (typeof raw.ascendant.longitude === 'number') ascSignId = getSignId(raw.ascendant.longitude);
+            }
+            if (!ascSignId && raw.ascendantSign) ascSignId = getSignId(raw.ascendantSign);
+            if (!ascSignId && raw.lagna) ascSignId = getSignId(raw.lagna);
+            if (!ascSignId && raw.lagnaSign) ascSignId = getSignId(raw.lagnaSign);
         }
-        if (!ascSignId && raw.ascendantSign) ascSignId = getSignId(raw.ascendantSign);
-        if (!ascSignId && raw.lagna) ascSignId = getSignId(raw.lagna);
-        if (!ascSignId && raw.lagnaSign) ascSignId = getSignId(raw.lagnaSign);
 
-        // 2. Parse Houses if available
-        if (raw.houses) {
+        // 2. Parse Houses if available (Rasi mode only; Navamsa uses longitudes)
+        if (!isNavamsa && raw.houses) {
             const housesList = Array.isArray(raw.houses) ? raw.houses : Object.values(raw.houses);
             housesList.forEach(h => {
                 const sId = h.signNumber ? Number(h.signNumber) : (getSignId(h.sign) || getSignId(h.signTamil) || Number(h.house));
@@ -336,7 +349,10 @@ const RasiChart = ({ data, style = {}, planetsData = null }) => {
                 raw.planets.forEach(p => {
                     const pName = p.name || p.planetName || p.planet || p.Planet;
                     if (!pName) return;
-                    const sId = getSignId(p.signId || p.signNumber || p.sign || p.signTamil || p.longitude || p.Degree);
+                    const lon = typeof p.longitude === 'number' ? p.longitude : (typeof p.Degree === 'number' ? p.Degree : null);
+                    const sId = isNavamsa
+                        ? (lon !== null ? getNavamsaSignId(lon) : getSignId(p.navamsaSign || p.navamsa))
+                        : getSignId(p.signId || p.signNumber || p.sign || p.signTamil || p.longitude || p.Degree);
                     if (sId && signsMap[sId]) {
                         if (!signsMap[sId].planets.some(existing => existing.fullName === pName)) {
                             signsMap[sId].planets.push({
@@ -352,12 +368,21 @@ const RasiChart = ({ data, style = {}, planetsData = null }) => {
                 Object.entries(raw.planets).forEach(([pName, pVal]) => {
                     if (!pName) return;
                     let sId = null;
-                    if (typeof pVal === 'number') {
-                        sId = getSignId(pVal);
-                    } else if (typeof pVal === 'object' && pVal !== null) {
-                        sId = getSignId(pVal.signId || pVal.signNumber || pVal.sign || pVal.signTamil || pVal.longitude);
-                    } else if (typeof pVal === 'string') {
-                        sId = getSignId(pVal);
+                    if (isNavamsa) {
+                        if (typeof pVal === 'number') {
+                            sId = getNavamsaSignId(pVal);
+                        } else if (typeof pVal === 'object' && pVal !== null) {
+                            if (typeof pVal.longitude === 'number') sId = getNavamsaSignId(pVal.longitude);
+                            else if (pVal.navamsaSign || pVal.navamsa) sId = getSignId(pVal.navamsaSign || pVal.navamsa);
+                        }
+                    } else {
+                        if (typeof pVal === 'number') {
+                            sId = getSignId(pVal);
+                        } else if (typeof pVal === 'object' && pVal !== null) {
+                            sId = getSignId(pVal.signId || pVal.signNumber || pVal.sign || pVal.signTamil || pVal.longitude);
+                        } else if (typeof pVal === 'string') {
+                            sId = getSignId(pVal);
+                        }
                     }
                     if (sId && signsMap[sId]) {
                         if (!signsMap[sId].planets.some(existing => existing.fullName === pName)) {
@@ -420,12 +445,25 @@ const RasiChart = ({ data, style = {}, planetsData = null }) => {
             }
         }
 
-        // Moon Sign & Lord
+        // Moon Sign & Lord (Rasi vs Navamsa)
         const moonObj = raw.moonSign || raw.planets?.Moon || {};
-        const moonSignTamil = moonObj.tamil || moonObj.signTamil || (moonObj.name ? tamilSigns[getSignId(moonObj.name)] : '') || (moonObj.sign ? tamilSigns[getSignId(moonObj.sign)] : '');
-        const moonSignId = getSignId(moonObj.name || moonObj.sign || moonObj.signTamil || moonSignTamil || moonObj.longitude);
-        const moonLord = moonObj.lord || moonObj.signLord || (moonSignId ? signLords[moonSignId] : null);
-        const moonSignLordTamil = moonObj.lordTamil || moonObj.signLordTamil || (moonLord ? (signLordsTamil[moonLord] || moonLord) : '');
+        const rasiMoonSignTamil = moonObj.tamil || moonObj.signTamil || (moonObj.name ? tamilSigns[getSignId(moonObj.name)] : '') || (moonObj.sign ? tamilSigns[getSignId(moonObj.sign)] : '');
+        const rasiMoonSignId = getSignId(moonObj.name || moonObj.sign || moonObj.signTamil || rasiMoonSignTamil || moonObj.longitude);
+        const rasiMoonLord = moonObj.lord || moonObj.signLord || (rasiMoonSignId ? signLords[rasiMoonSignId] : null);
+        const rasiMoonSignLordTamil = moonObj.lordTamil || moonObj.signLordTamil || (rasiMoonLord ? (signLordsTamil[rasiMoonLord] || rasiMoonLord) : '');
+
+        const moonLon = typeof raw.planets?.Moon?.longitude === 'number'
+            ? raw.planets.Moon.longitude
+            : (typeof moonObj.longitude === 'number' ? moonObj.longitude : null);
+        const navamsaMoonSignId = isNavamsa && moonLon !== null ? getNavamsaSignId(moonLon) : null;
+        const navamsaMoonSignTamil = navamsaMoonSignId ? tamilSigns[navamsaMoonSignId] : '';
+        const navamsaMoonLordTamil = navamsaMoonSignId ? (signLordsTamil[signLords[navamsaMoonSignId]] || signLords[navamsaMoonSignId]) : '';
+
+        const navamsaLagnaTamil = isNavamsa && ascSignId ? tamilSigns[ascSignId] : '';
+        const navamsaLagnaLordTamil = isNavamsa && ascSignId ? (signLordsTamil[signLords[ascSignId]] || signLords[ascSignId]) : '';
+
+        const moonSignTamil = isNavamsa ? (navamsaMoonSignTamil || rasiMoonSignTamil) : rasiMoonSignTamil;
+        const moonSignLordTamil = isNavamsa ? (navamsaMoonLordTamil || rasiMoonSignLordTamil) : rasiMoonSignLordTamil;
 
         // Nakshatra & Lord
         const nakObj = raw.nakshatra || raw.moonNakshatra || raw.planets?.Moon?.nakshatra || {};
@@ -442,11 +480,13 @@ const RasiChart = ({ data, style = {}, planetsData = null }) => {
             moonSignTamil,
             moonSignLordTamil,
             nakshatraTamil,
-            nakshatraLordTamil
+            nakshatraLordTamil,
+            navamsaLagnaTamil,
+            navamsaLagnaLordTamil
         };
     }, [data, planetsData]);
 
-    const { signsMap, formattedDate, timeStr, moonSignTamil, moonSignLordTamil, nakshatraTamil, nakshatraLordTamil } = normalizedChart;
+    const { signsMap, formattedDate, timeStr, moonSignTamil, moonSignLordTamil, nakshatraTamil, nakshatraLordTamil, navamsaLagnaTamil, navamsaLagnaLordTamil } = normalizedChart;
 
     // Styles
     const containerStyle = {
@@ -580,13 +620,36 @@ const RasiChart = ({ data, style = {}, planetsData = null }) => {
                                                     padding: '2px 0',
                                                     width: '90%'
                                                 }}>
-                                                    <span style={{ fontSize: '14px', fontStyle: 'italic', fontWeight: 'bold', color: '#B91C1C', letterSpacing: '1px' }}>
-                                                        RASI
+                                                    <span style={{ fontSize: '14px', fontStyle: 'italic', fontWeight: 'bold', color: isNavamsa ? '#6D28D9' : '#B91C1C', letterSpacing: '1px' }}>
+                                                        {isNavamsa ? 'NAVAMSA' : 'RASI'}
                                                     </span>
                                                 </div>
 
-                                                {/* Rasi & Nakshatra with Lords */}
-                                                {(moonSignTamil || nakshatraTamil) && (
+                                                {/* Rasi & Nakshatra (or Navamsa Lagna & Moon) with Lords */}
+                                                {isNavamsa ? (
+                                                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', width: '100%' }}>
+                                                        {navamsaLagnaTamil && (
+                                                            <div style={{ fontSize: '10.5px', fontWeight: 'bold', color: '#B91C1C', lineHeight: 1.2 }}>
+                                                                ல: {navamsaLagnaTamil}
+                                                                {navamsaLagnaLordTamil && (
+                                                                    <span style={{ color: '#6D28D9', fontSize: '9px', marginLeft: '2px' }}>
+                                                                        ({navamsaLagnaLordTamil})
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        )}
+                                                        {moonSignTamil && (
+                                                            <div style={{ fontSize: '10.5px', fontWeight: 'bold', color: '#1F2937', lineHeight: 1.2 }}>
+                                                                சந்: {moonSignTamil}
+                                                                {moonSignLordTamil && (
+                                                                    <span style={{ color: '#047857', fontSize: '9px', marginLeft: '2px' }}>
+                                                                        ({moonSignLordTamil})
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                ) : (moonSignTamil || nakshatraTamil) && (
                                                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', width: '100%' }}>
                                                         {moonSignTamil && (
                                                             <div style={{ fontSize: '11px', fontWeight: 'bold', color: '#1F2937', lineHeight: 1.2 }}>

@@ -68,6 +68,10 @@ const HeadToHeadAnalysis = ({
     matchDate = new Date().toISOString().split('T')[0],
     matchIstTime = '19:30',
     matchVenue = '',
+    liveStrikerName = '',
+    liveNonStrikerName = '',
+    liveBowlerName = '',
+    liveScoreText = '',
     token = null
 }) => {
     // Captain Head-to-Head (Tara Bala) State & Quick Save
@@ -180,10 +184,91 @@ const HeadToHeadAnalysis = ({
     };
     // Determine batting & bowling teams based on toss/innings
     const isTeamABatting = batFirstTeam === 'teamA';
-    const battingTeamPlayers = isTeamABatting ? teamAPlayers : teamBPlayers;
-    const bowlingTeamPlayers = isTeamABatting ? teamBPlayers : teamAPlayers;
-    const battingTeamName = isTeamABatting ? teamAName : teamBName;
-    const bowlingTeamName = isTeamABatting ? teamBName : teamAName;
+    // Auto-detect if live striker belongs to the 2nd-innings batting team
+    const findPlayerByFuzzyName = (list, rawName, allowLastOnly = true) => {
+        if (!rawName || !Array.isArray(list) || list.length === 0) return null;
+        const cleanTarget = rawName.replace(/\(.*?\)/g, '').replace(/\*/g, '').trim().toLowerCase();
+        if (!cleanTarget || cleanTarget === 'score not found') return null;
+
+        const normalize = (n) => (n || '').replace(/\(.*?\)/g, '').trim().toLowerCase();
+        // 1. Exact match
+        let found = list.find(p => normalize(p.name) === cleanTarget);
+        if (found) return found;
+        // 2. Full substring match
+        found = list.find(p => normalize(p.name).includes(cleanTarget) || cleanTarget.includes(normalize(p.name)));
+        if (found) return found;
+        // 3. First + Last token match (prevents "Rashid Khan" matching "Muhammad Rohid Khan")
+        const parts = cleanTarget.split(/\s+/).filter(w => w.length > 1);
+        if (parts.length >= 2) {
+            const first = parts[0];
+            const last = parts[parts.length - 1];
+            found = list.find(p => {
+                const pn = normalize(p.name);
+                return pn.includes(first) && pn.includes(last);
+            });
+            if (found) return found;
+        }
+        // 4. Last-name word-boundary fallback (optional)
+        if (allowLastOnly) {
+            const longParts = cleanTarget.split(/\s+/).filter(w => w.length > 2);
+            const last = longParts[longParts.length - 1];
+            if (last) {
+                const re = new RegExp(`\\b${last.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+                found = list.find(p => re.test(normalize(p.name)));
+            }
+        }
+        return found || null;
+    };
+
+    const isLiveSecondInnings = useMemo(() => {
+        const defaultBat = isTeamABatting ? teamAPlayers : teamBPlayers;
+        const defaultBowl = isTeamABatting ? teamBPlayers : teamAPlayers;
+        const defaultBatName = isTeamABatting ? teamAName : teamBName;
+        const defaultBowlName = isTeamABatting ? teamBName : teamAName;
+
+        // 1. Check live score team abbreviation (e.g. "MIE 92/4 (13.4)")
+        if (liveScoreText) {
+            const teamCodeMatch = liveScoreText.trim().match(/^([A-Za-z0-9]+)\s+\d+\/\d+/);
+            if (teamCodeMatch) {
+                const code = teamCodeMatch[1].toLowerCase();
+                const matchesTeamName = (name) => {
+                    const n = (name || '').toLowerCase();
+                    if (n.includes(`(${code})`) || n.split(/\s+/).some(w => w === code)) return true;
+                    const initials = n.replace(/\(.*?\)/g, '').trim().split(/\s+/).map(w => w[0]).join('');
+                    return initials === code;
+                };
+                if (matchesTeamName(defaultBowlName) && !matchesTeamName(defaultBatName)) return true;
+                if (matchesTeamName(defaultBatName) && !matchesTeamName(defaultBowlName)) return false;
+            }
+        }
+
+        // 2. Strict match (exact / full-name / first+last) for striker & non-striker
+        if (liveStrikerName) {
+            if (findPlayerByFuzzyName(defaultBowl, liveStrikerName, false)) return true;
+            if (findPlayerByFuzzyName(defaultBat, liveStrikerName, false)) return false;
+        }
+        if (liveNonStrikerName) {
+            if (findPlayerByFuzzyName(defaultBowl, liveNonStrikerName, false)) return true;
+            if (findPlayerByFuzzyName(defaultBat, liveNonStrikerName, false)) return false;
+        }
+        // 3. Check if live bowler is in defaultBat -> means defaultBat is currently bowling (2nd innings)
+        if (liveBowlerName) {
+            if (findPlayerByFuzzyName(defaultBat, liveBowlerName, false)) return true;
+            if (findPlayerByFuzzyName(defaultBowl, liveBowlerName, false)) return false;
+        }
+        // 4. Last-name fallback
+        if (liveStrikerName) {
+            if (findPlayerByFuzzyName(defaultBowl, liveStrikerName, true)) return true;
+            if (findPlayerByFuzzyName(defaultBat, liveStrikerName, true)) return false;
+        }
+        return false;
+    }, [liveScoreText, liveStrikerName, liveNonStrikerName, liveBowlerName, isTeamABatting, teamAPlayers, teamBPlayers, teamAName, teamBName]);
+
+    const effectiveBatTeamIsA = isLiveSecondInnings ? !isTeamABatting : isTeamABatting;
+    const battingTeamPlayers = effectiveBatTeamIsA ? teamAPlayers : teamBPlayers;
+    const bowlingTeamPlayers = effectiveBatTeamIsA ? teamBPlayers : teamAPlayers;
+    const battingTeamName = effectiveBatTeamIsA ? teamAName : teamBName;
+    const bowlingTeamName = effectiveBatTeamIsA ? teamBName : teamAName;
 
     // Local match chart state for automatic fallback when matchChart is not yet ready
     const [localMatchChart, setLocalMatchChart] = useState(null);
@@ -227,34 +312,49 @@ const HeadToHeadAnalysis = ({
 
     const effectiveMatchChart = matchChart || localMatchChart;
 
-    // Filter eligible players
+    // Filter eligible players (always include active live crease players regardless of role)
     const eligibleBatsmen = useMemo(() => {
-        return battingTeamPlayers.filter(p => isBatEligible(p.role));
-    }, [battingTeamPlayers]);
+        const liveS = findPlayerByFuzzyName(battingTeamPlayers, liveStrikerName);
+        const liveNS = findPlayerByFuzzyName(battingTeamPlayers, liveNonStrikerName);
+        return battingTeamPlayers.filter(p => isBatEligible(p.role) || (liveS && p.id === liveS.id) || (liveNS && p.id === liveNS.id));
+    }, [battingTeamPlayers, liveStrikerName, liveNonStrikerName]);
 
     const eligibleBowlers = useMemo(() => {
-        return bowlingTeamPlayers.filter(p => isBowlEligible(p.role));
-    }, [bowlingTeamPlayers]);
+        const liveB = findPlayerByFuzzyName(bowlingTeamPlayers, liveBowlerName);
+        return bowlingTeamPlayers.filter(p => isBowlEligible(p.role) || (liveB && p.id === liveB.id));
+    }, [bowlingTeamPlayers, liveBowlerName]);
 
     // Selection States
     const [strikerId, setStrikerId] = useState('');
     const [nonStrikerId, setNonStrikerId] = useState('');
     const [bowlerId, setBowlerId] = useState('');
 
-    // Set Default Selections on mount / team change
+    // Set Default Selections on mount / team change (prefer live Cricbuzz players if provided)
     useEffect(() => {
-        if (eligibleBatsmen.length > 0) {
+        const liveS = findPlayerByFuzzyName(eligibleBatsmen, liveStrikerName);
+        const liveNS = findPlayerByFuzzyName(eligibleBatsmen, liveNonStrikerName);
+        if (liveS) {
+            setStrikerId(liveS.id);
+        } else if (eligibleBatsmen.length > 0 && !eligibleBatsmen.some(p => p.id === strikerId)) {
             setStrikerId(eligibleBatsmen[0]?.id || '');
-            if (eligibleBatsmen.length > 1) {
-                setNonStrikerId(eligibleBatsmen[1]?.id || '');
-            } else {
-                setNonStrikerId(eligibleBatsmen[0]?.id || '');
-            }
         }
-        if (eligibleBowlers.length > 0) {
+        if (liveNS && liveNS.id !== (liveS?.id || strikerId)) {
+            setNonStrikerId(liveNS.id);
+        } else if (eligibleBatsmen.length > 1 && !eligibleBatsmen.some(p => p.id === nonStrikerId)) {
+            setNonStrikerId(eligibleBatsmen[1]?.id || '');
+        } else if (eligibleBatsmen.length > 0 && !eligibleBatsmen.some(p => p.id === nonStrikerId)) {
+            setNonStrikerId(eligibleBatsmen[0]?.id || '');
+        }
+    }, [eligibleBatsmen, liveStrikerName, liveNonStrikerName]);
+
+    useEffect(() => {
+        const liveB = findPlayerByFuzzyName(eligibleBowlers, liveBowlerName);
+        if (liveB) {
+            setBowlerId(liveB.id);
+        } else if (eligibleBowlers.length > 0 && !eligibleBowlers.some(p => p.id === bowlerId)) {
             setBowlerId(eligibleBowlers[0]?.id || '');
         }
-    }, [eligibleBatsmen, eligibleBowlers]);
+    }, [eligibleBowlers, liveBowlerName]);
 
     // Timeline Offset in minutes (0 to 240 mins)
     const [timeOffsetMinutes, setTimeOffsetMinutes] = useState(0);
@@ -592,8 +692,15 @@ const HeadToHeadAnalysis = ({
                             <FlashOnIcon />
                         </Avatar>
                         <Box>
-                            <Typography variant="h6" fontWeight="bold" sx={{ color: '#1E293B', fontSize: { xs: '1rem', sm: '1.25rem' } }}>
-                                ⚔️ Head to Head (2 பேட்ஸ்மேன் vs 1 பவுலர்)
+                            <Typography variant="h6" fontWeight="bold" sx={{ color: '#1E293B', fontSize: { xs: '1rem', sm: '1.25rem' }, display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                                <span>⚔️ Head to Head (2 பேட்ஸ்மேன் vs 1 பவுலர்)</span>
+                                {liveScoreText && liveScoreText !== 'score not found' && (
+                                    <Chip
+                                        size="small"
+                                        label={`🔴 LIVE: ${liveScoreText}`}
+                                        sx={{ bgcolor: '#ECFDF5', color: '#059669', border: '1px solid #10B981', fontWeight: 800, fontSize: '0.72rem' }}
+                                    />
+                                )}
                             </Typography>
                             <Typography variant="caption" color="text.secondary">
                                 {battingTeamName} (Batting) vs {bowlingTeamName} (Bowling) | நேரடி மோதல் பகுப்பாய்வு
