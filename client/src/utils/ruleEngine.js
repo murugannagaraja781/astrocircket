@@ -288,18 +288,29 @@ const GENERAL_RULES = [
             }
         }
 
-        if (mRasiLordPos && !conjBowlCandidate) {
+        if (mRasiLordPos && (!conjBowlCandidate || !conjBatCandidate)) {
             let matchedRasiConj = null;
             if (pRasiLordPos && mRasiLordPos === pRasiLordPos) matchedRasiConj = ctx.playerRasiLord;
             else if (pStarLordPos && mRasiLordPos === pStarLordPos) matchedRasiConj = ctx.playerStarLord;
 
             if (matchedRasiConj) {
                 const isStrong = isPlanetStrong(matchedRasiConj) || isPlanetStrong(ctx.matchRasiLord);
-                conjBowlCandidate = {
-                    name: `BOWL Rule 4: Conjunction Rasi (${matchedRasiConj})`,
-                    nameTamil: `பவுலிங் விதி 4: மேட்ச் ராசி அதிபதி சேர்க்கை (${matchedRasiConj})`,
-                    score: isStrong ? 8 : 4
-                };
+                if (!conjBatCandidate) {
+                    const lagnaMatches = ctx.matchLagnas.some(l => l.lagna === mRasiLordPos || l.lord === ctx.playerRasiLord);
+                    conjBatCandidate = {
+                        name: `BAT Rule 4: Conjunction Rasi (${matchedRasiConj})`,
+                        nameTamil: `பேட்டிங் விதி 4: மேட்ச் ராசி அதிபதி சேர்க்கை (${matchedRasiConj})`,
+                        score: isStrong ? 8 : 4,
+                        hasLagna: lagnaMatches
+                    };
+                }
+                if (!conjBowlCandidate) {
+                    conjBowlCandidate = {
+                        name: `BOWL Rule 4: Conjunction Rasi (${matchedRasiConj})`,
+                        nameTamil: `பவுலிங் விதி 4: மேட்ச் ராசி அதிபதி சேர்க்கை (${matchedRasiConj})`,
+                        score: isStrong ? 8 : 4
+                    };
+                }
             }
         }
 
@@ -566,8 +577,12 @@ const NAKSHATRA_RULES = {
     'Ayilyam': (ctx) => NAKSHATRA_RULES['Ashlesha'](ctx),
     'Magha': (ctx) => {
         if (ctx.playerRasiLord === 'Mercury' && ctx.playerStarLord === 'Mars') ctx.addRule('Magam: Rasi Lord Mercury & Star Lord Mars', 12, 'both', true, 'மகம்: ராசி அதிபதி புதன் & நட்சத்திர அதிபதி செவ்வாய் (+12)');
+        if (['Shatabhisha', 'Sathayam', 'சதயம்'].includes(ctx.playerStar)) {
+            ctx.addRule('Special Rule: Magam Match - Sathayam Player', 20, 'both', true, 'சிறப்பு விதி: மகம் மேட்ச் - சதயம் சிறப்பு வீரர்');
+        }
     },
     'Magam': (ctx) => NAKSHATRA_RULES['Magha'](ctx),
+    'மகம்': (ctx) => NAKSHATRA_RULES['Magha'](ctx),
     'Purva Phalguni': (ctx) => {
         if (ctx.playerRasiLord === 'Saturn' && ctx.playerStarLord === 'Mars') ctx.addRule('Pooram: Rasi Lord Saturn & Star Lord Mars', 12, 'bat', true, 'பூரம்: ராசி அதிபதி சனி & நட்சத்திர அதிபதி செவ்வாய்');
         if (ctx.playerRasiLord === 'Jupiter' && ctx.playerStarLord === 'Mercury') ctx.addRule('Pooram: Rasi Lord Jupiter & Star Lord Mercury', 12, 'bowl', true, 'பூரம்: ராசி அதிபதி குரு & நட்சத்திர அதிபதி புதன்');
