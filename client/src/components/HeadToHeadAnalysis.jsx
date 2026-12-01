@@ -358,6 +358,27 @@ const HeadToHeadAnalysis = ({
 
     // Timeline Offset in minutes (0 to 240 mins)
     const [timeOffsetMinutes, setTimeOffsetMinutes] = useState(0);
+    const [autoSyncLiveOver, setAutoSyncLiveOver] = useState(true);
+
+    const liveOverInfo = useMemo(() => {
+        if (!liveScoreText) return null;
+        const m = liveScoreText.match(/\((\d+(?:\.\d+)?)\)/);
+        if (!m) return null;
+        const raw = m[1];
+        const [ovStr, ballStr] = raw.split('.');
+        const overs = parseInt(ovStr, 10) || 0;
+        const balls = parseInt(ballStr, 10) || 0;
+        const oversFloat = overs + Math.min(balls, 6) / 6;
+        const inningsBase = isLiveSecondInnings ? 100 : 0;
+        const minutes = Math.min(240, Math.max(0, Math.round(inningsBase + Math.max(0, oversFloat - 1) * 4.7)));
+        return { raw, oversFloat, minutes };
+    }, [liveScoreText, isLiveSecondInnings]);
+
+    useEffect(() => {
+        if (autoSyncLiveOver && liveOverInfo) {
+            setTimeOffsetMinutes(liveOverInfo.minutes);
+        }
+    }, [autoSyncLiveOver, liveOverInfo]);
 
     // Swap Striker and Non-Striker
     const handleSwapBatsmen = () => {
@@ -564,6 +585,7 @@ const HeadToHeadAnalysis = ({
     };
 
     const strikerPower = calculatePowerShare(strikerScore, bowlerScore);
+    const nonStrikerPower = calculatePowerShare(nonStrikerScore, bowlerScore);
 
     return (
         <Box sx={{ p: { xs: 1, sm: 2 }, display: 'flex', flexDirection: 'column', gap: 2, bgcolor: '#FAFBFD', minHeight: '100%' }}>
@@ -710,35 +732,48 @@ const HeadToHeadAnalysis = ({
 
                     {/* Quick Phase Buttons */}
                     <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                        {liveOverInfo && (
+                            <Button
+                                size="small"
+                                variant={autoSyncLiveOver ? "contained" : "outlined"}
+                                onClick={() => {
+                                    setAutoSyncLiveOver(true);
+                                    setTimeOffsetMinutes(liveOverInfo.minutes);
+                                }}
+                                sx={{ borderRadius: '20px', textTransform: 'none', fontSize: '0.75rem', fontWeight: 'bold', bgcolor: autoSyncLiveOver ? '#DC2626' : 'transparent', borderColor: '#DC2626', color: autoSyncLiveOver ? '#fff' : '#DC2626' }}
+                            >
+                                🔴 Live ஓவர் {liveOverInfo.raw} ({liveOverInfo.minutes}m)
+                            </Button>
+                        )}
                         <Button
                             size="small"
-                            variant={timeOffsetMinutes === 0 ? "contained" : "outlined"}
-                            onClick={() => setTimeOffsetMinutes(0)}
-                            sx={{ borderRadius: '20px', textTransform: 'none', fontSize: '0.75rem', bgcolor: timeOffsetMinutes === 0 ? '#FF6F00' : 'transparent', borderColor: '#FF6F00', color: timeOffsetMinutes === 0 ? '#fff' : '#FF6F00' }}
+                            variant={!autoSyncLiveOver && timeOffsetMinutes === 0 ? "contained" : "outlined"}
+                            onClick={() => { setAutoSyncLiveOver(false); setTimeOffsetMinutes(0); }}
+                            sx={{ borderRadius: '20px', textTransform: 'none', fontSize: '0.75rem', bgcolor: !autoSyncLiveOver && timeOffsetMinutes === 0 ? '#FF6F00' : 'transparent', borderColor: '#FF6F00', color: !autoSyncLiveOver && timeOffsetMinutes === 0 ? '#fff' : '#FF6F00' }}
                         >
                             ⚡ ஓவர் 1 (0m)
                         </Button>
                         <Button
                             size="small"
-                            variant={timeOffsetMinutes === 25 ? "contained" : "outlined"}
-                            onClick={() => setTimeOffsetMinutes(25)}
-                            sx={{ borderRadius: '20px', textTransform: 'none', fontSize: '0.75rem', bgcolor: timeOffsetMinutes === 25 ? '#FF6F00' : 'transparent', borderColor: '#FF6F00', color: timeOffsetMinutes === 25 ? '#fff' : '#FF6F00' }}
+                            variant={!autoSyncLiveOver && timeOffsetMinutes === 25 ? "contained" : "outlined"}
+                            onClick={() => { setAutoSyncLiveOver(false); setTimeOffsetMinutes(25); }}
+                            sx={{ borderRadius: '20px', textTransform: 'none', fontSize: '0.75rem', bgcolor: !autoSyncLiveOver && timeOffsetMinutes === 25 ? '#FF6F00' : 'transparent', borderColor: '#FF6F00', color: !autoSyncLiveOver && timeOffsetMinutes === 25 ? '#fff' : '#FF6F00' }}
                         >
                             🛡️ பவர்பிளே ஓவர் 6 (25m)
                         </Button>
                         <Button
                             size="small"
-                            variant={timeOffsetMinutes === 60 ? "contained" : "outlined"}
-                            onClick={() => setTimeOffsetMinutes(60)}
-                            sx={{ borderRadius: '20px', textTransform: 'none', fontSize: '0.75rem', bgcolor: timeOffsetMinutes === 60 ? '#FF6F00' : 'transparent', borderColor: '#FF6F00', color: timeOffsetMinutes === 60 ? '#fff' : '#FF6F00' }}
+                            variant={!autoSyncLiveOver && timeOffsetMinutes === 60 ? "contained" : "outlined"}
+                            onClick={() => { setAutoSyncLiveOver(false); setTimeOffsetMinutes(60); }}
+                            sx={{ borderRadius: '20px', textTransform: 'none', fontSize: '0.75rem', bgcolor: !autoSyncLiveOver && timeOffsetMinutes === 60 ? '#FF6F00' : 'transparent', borderColor: '#FF6F00', color: !autoSyncLiveOver && timeOffsetMinutes === 60 ? '#fff' : '#FF6F00' }}
                         >
                             🎯 மிடில் ஓவர் 14 (60m)
                         </Button>
                         <Button
                             size="small"
-                            variant={timeOffsetMinutes === 85 ? "contained" : "outlined"}
-                            onClick={() => setTimeOffsetMinutes(85)}
-                            sx={{ borderRadius: '20px', textTransform: 'none', fontSize: '0.75rem', bgcolor: timeOffsetMinutes === 85 ? '#FF6F00' : 'transparent', borderColor: '#FF6F00', color: timeOffsetMinutes === 85 ? '#fff' : '#FF6F00' }}
+                            variant={!autoSyncLiveOver && timeOffsetMinutes === 85 ? "contained" : "outlined"}
+                            onClick={() => { setAutoSyncLiveOver(false); setTimeOffsetMinutes(85); }}
+                            sx={{ borderRadius: '20px', textTransform: 'none', fontSize: '0.75rem', bgcolor: !autoSyncLiveOver && timeOffsetMinutes === 85 ? '#FF6F00' : 'transparent', borderColor: '#FF6F00', color: !autoSyncLiveOver && timeOffsetMinutes === 85 ? '#fff' : '#FF6F00' }}
                         >
                             🔥 டெத் ஓவர் 19 (85m)
                         </Button>
@@ -772,9 +807,9 @@ const HeadToHeadAnalysis = ({
                     <Slider
                         value={timeOffsetMinutes}
                         min={0}
-                        max={120}
-                        step={5}
-                        onChange={(e, val) => setTimeOffsetMinutes(val)}
+                        max={240}
+                        step={1}
+                        onChange={(e, val) => { setAutoSyncLiveOver(false); setTimeOffsetMinutes(val); }}
                         sx={{
                             color: '#FF6F00',
                             '& .MuiSlider-thumb': {
@@ -1002,17 +1037,17 @@ const HeadToHeadAnalysis = ({
                 </Grid>
             </Grid>
 
-            {/* Direct Clash Analysis: Striker vs Bowler */}
+            {/* Direct Clash Analysis: Striker & Non-Striker vs Bowler */}
             <Paper elevation={0} sx={{ p: 2.5, borderRadius: '16px', border: `1px solid ${themeColors.cardBorder}`, bgcolor: '#ffffff' }}>
                 <Typography variant="subtitle1" fontWeight="bold" sx={{ color: '#1E293B', mb: 2 }}>
-                    🔥 நேரடி மோதல் பகுப்பாய்வு: {striker?.name || 'ஸ்ட்ரைக்கர்'} vs {bowler?.name || 'பவுலர்'}
+                    🔥 நேரடி மோதல் பகுப்பாய்வு: {striker?.name || 'ஸ்ட்ரைக்கர்'} & {nonStriker?.name || 'நான்-ஸ்ட்ரைக்கர்'} vs {bowler?.name || 'பவுலர்'}
                 </Typography>
 
-                {/* Comparative Power Bar */}
-                <Box sx={{ mb: 3 }}>
-                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
+                {/* Striker Comparative Power Bar */}
+                <Box sx={{ mb: 2 }}>
+                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 0.8 }}>
                         <Typography variant="body2" fontWeight="700" sx={{ color: themeColors.strikerGreen }}>
-                            🏏 {striker?.name || 'ஸ்ட்ரைக்கர்'}: {strikerPower.p1}% பேட்டிங் பலம் (B:{strikerScore})
+                            ⚡ {striker?.name || 'ஸ்ட்ரைக்கர்'}: {strikerPower.p1}% பேட்டிங் பலம் (B:{strikerScore})
                         </Typography>
                         <Typography variant="body2" fontWeight="700" sx={{ color: themeColors.bowlerPurple }}>
                             🥎 {bowler?.name || 'பவுலர்'}: {strikerPower.p2}% பவுலிங் பலம் (Bo:{bowlerScore})
@@ -1023,6 +1058,24 @@ const HeadToHeadAnalysis = ({
                         <Box sx={{ width: `${strikerPower.p2}%`, bgcolor: '#8B5CF6', transition: 'width 0.4s ease' }} />
                     </Box>
                 </Box>
+
+                {/* Non-Striker Comparative Power Bar */}
+                {nonStriker && (
+                    <Box sx={{ mb: 2.5 }}>
+                        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 0.8 }}>
+                            <Typography variant="body2" fontWeight="700" sx={{ color: themeColors.nonStrikerBlue }}>
+                                🏃 {nonStriker?.name || 'நான்-ஸ்ட்ரைக்கர்'}: {nonStrikerPower.p1}% பேட்டிங் பலம் (B:{nonStrikerScore})
+                            </Typography>
+                            <Typography variant="body2" fontWeight="700" sx={{ color: themeColors.bowlerPurple }}>
+                                🥎 {bowler?.name || 'பவுலர்'}: {nonStrikerPower.p2}% பவுலிங் பலம் (Bo:{bowlerScore})
+                            </Typography>
+                        </Box>
+                        <Box sx={{ width: '100%', height: 12, bgcolor: '#EDE9FE', borderRadius: '6px', overflow: 'hidden', display: 'flex' }}>
+                            <Box sx={{ width: `${nonStrikerPower.p1}%`, bgcolor: '#3B82F6', transition: 'width 0.4s ease' }} />
+                            <Box sx={{ width: `${nonStrikerPower.p2}%`, bgcolor: '#8B5CF6', transition: 'width 0.4s ease' }} />
+                        </Box>
+                    </Box>
+                )}
 
                 {/* Verdict Card */}
                 <Box sx={{ p: 2, borderRadius: '12px', bgcolor: strikerVerdict.bg, border: `1.5px solid ${strikerVerdict.border}`, display: 'flex', flexDirection: 'column', gap: 1 }}>
