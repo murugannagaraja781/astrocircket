@@ -251,9 +251,14 @@ const fetchPlayerDetails = async (player) => {
  */
 const fetchSquads = async (matchId, includeDetails = false, forceRefresh = false) => {
     const cacheKey = String(matchId);
-    // Check squad cache (valid for 1 day unless forceRefresh is true)
+    // Check squad cache: 24h if Playing XI is populated, 2m if pre-toss (playing_xi empty)
     const cachedSquad = !forceRefresh ? squadCache.get(cacheKey) : null;
-    if (cachedSquad && (Date.now() - cachedSquad.lastUpdated < 86400000)) {
+    const hasPlayingXI = Boolean(
+        cachedSquad?.data?.teams?.team1?.playing_xi?.length > 0 &&
+        cachedSquad?.data?.teams?.team2?.playing_xi?.length > 0
+    );
+    const cacheTtl = hasPlayingXI ? 86400000 : 120000;
+    if (cachedSquad && (Date.now() - cachedSquad.lastUpdated < cacheTtl)) {
         const firstP = cachedSquad.data?.teams?.team1?.playing_xi?.[0];
         const hasDetails = Boolean(firstP && (firstP.date_of_birth !== null || firstP.birth_place !== null));
         if (!includeDetails || (includeDetails && hasDetails)) {

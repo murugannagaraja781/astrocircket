@@ -777,7 +777,8 @@ const syncLiveMatchSquad = async (req, res) => {
         // Fetch squad directly from native liveScoreService
         let squadData;
         try {
-            squadData = await liveScoreService.fetchSquads(matchId, true, Boolean(req.body.forceRefresh));
+            const shouldForceRefresh = req.body.forceRefresh !== false;
+            squadData = await liveScoreService.fetchSquads(matchId, true, shouldForceRefresh);
         } catch (serviceErr) {
             console.error('Live Score Service fetch error:', serviceErr.message);
             return res.status(500).json({ msg: 'Failed to fetch squad from live score service', error: serviceErr.message });

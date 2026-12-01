@@ -4152,7 +4152,7 @@ const LiveSyncManager = ({ onAnalyzeMatch }) => {
         setSyncingMatchId(matchId);
         try {
             const res = await axios.post(`${import.meta.env.VITE_BACKEND_URL}/api/players/sync-live-squad`, 
-                { matchId, matchTitle },
+                { matchId, matchTitle, forceRefresh: true },
                 { headers: { 'x-auth-token': token } }
             );
             const { stats, syncedGroups } = res.data;
