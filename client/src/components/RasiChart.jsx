@@ -101,7 +101,7 @@ export const nakshatraTamilMap = {
     "Aswini": "அசுவினி", "Karthigai": "கார்த்திகை", "Mirugasirish": "மிருகசீரிடம்",
     "Thiruvadhirai": "திருவாதிரை", "Punarpusam": "புனர்பூசம்", "Poosam": "பூசம்",
     "Ayilyam": "ஆயில்யம்", "Makam": "மகம்", "Pooram": "பூரம்", "Uthiram": "உத்திரம்",
-    "Hastham": "அஸ்தம்", "Chithirai": "சித்திரை", "Swathi": "சுவாதி",
+    "Hastham": "அஸ்தம்", "Chithirai": "சித்திரை", "Swathi": "சுவாதி", "Svati": "சுவாதி",
     "Visakam": "விசாகம்", "Anusham": "அனுஷம்", "Kettai": "கேட்டை",
     "Moolam": "மூலம்", "Pooradam": "பூராடம்", "Uthiradam": "உத்திராடம்",
     "Thiruvonam": "திருவோணம்", "Avittam": "அவிட்டம்", "Sadhayam": "சதயம்",

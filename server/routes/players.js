@@ -13,7 +13,8 @@ const {
     resolvePlayerReview,
     getLiveMatches,
     getLiveMatchScore,
-    clearLiveSquadCache
+    clearLiveSquadCache,
+    getPlayerBblStats
 } = require('../controllers/playerController');
 const multer = require('multer');
 const upload = multer({ dest: 'uploads/' });
@@ -39,6 +40,7 @@ apiRouter.get('/review-list', getReviewRequiredPlayers);
 apiRouter.post('/resolve-review/:id', resolvePlayerReview);
 apiRouter.get('/live-matches', getLiveMatches);
 apiRouter.get('/live-score/:matchId', getLiveMatchScore);
+apiRouter.get('/bbl-stats', getPlayerBblStats);
 apiRouter.get('/', getPlayers);
 apiRouter.get('/:id', getPlayerById);
 apiRouter.put('/:id', upload.single('image'), updatePlayer);

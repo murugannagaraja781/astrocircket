@@ -1170,6 +1170,23 @@ const clearLiveSquadCache = async (req, res) => {
     }
 };
 
+// Historical BBL Nakshatra-wise player stats
+const getPlayerBblStats = async (req, res) => {
+    try {
+        const name = req.query?.name || '';
+        const nakshatra = req.query?.nakshatra || '';
+        if (!name.trim()) {
+            return res.status(400).json({ msg: 'Player name is required' });
+        }
+        const bblStatsService = require('../utils/bblStatsService');
+        const data = bblStatsService.getPlayerBblStats(name, nakshatra);
+        res.json({ status: 'success', data });
+    } catch (err) {
+        console.error('BBL stats error:', err.message);
+        res.status(500).json({ msg: 'Failed to load player historical stats', error: err.message });
+    }
+};
+
 module.exports = {
     syncPlayers,
     getPlayers,
@@ -1184,5 +1201,6 @@ module.exports = {
     resolvePlayerReview,
     getLiveMatches,
     getLiveMatchScore,
-    clearLiveSquadCache
+    clearLiveSquadCache,
+    getPlayerBblStats
 };

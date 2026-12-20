@@ -3,7 +3,7 @@ import React, { useContext, useState, useEffect, useMemo, useRef } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import axios from 'axios';
 import AuthContext from '../context/AuthContext';
-import RasiChart, { tamilSigns, signLords, signLordsTamil, nakshatraTamilMap, getSignId } from '../components/RasiChart';
+import RasiChart, { tamilSigns, signLords, signLordsTamil, nakshatraTamilMap, getSignId, planetShortTamilMap } from '../components/RasiChart';
 import MatchPredictionControl from '../components/MatchPredictionControl';
 import MatchMomentumChart from '../components/MatchMomentumChart';
 import HeadToHeadAnalysis from '../components/HeadToHeadAnalysis';
@@ -19,7 +19,7 @@ import {
     Paper, Typography, Box, TextField, InputAdornment, TablePagination,
     Select, MenuItem, FormControl, InputLabel, Collapse, IconButton,
     Container, AppBar, Toolbar, Avatar, Chip, Grid, Card, CardContent, Button,
-    CircularProgress, Tabs, Tab, Divider, useMediaQuery, useTheme,
+    CircularProgress, Alert, Tabs, Tab, Divider, useMediaQuery, useTheme,
     Dialog, DialogTitle, DialogContent, DialogActions, Tooltip, Switch, Checkbox, Slide,
     Breadcrumbs, Link, Popover, List, ListItem, ListItemIcon, ListItemText, ListItemButton,
     InputBase
@@ -254,7 +254,7 @@ const getNakshatraLordHelper = (nakshatraName) => {
         'Rohini': 'Moon', 'Mrigashirsha': 'Mars', 'Ardra': 'Rahu',
         'Punarvasu': 'Jupiter', 'Pushya': 'Saturn', 'Ashlesha': 'Mercury',
         'Magha': 'Ketu', 'Purva Phalguni': 'Venus', 'Uttara Phalguni': 'Sun',
-        'Hasta': 'Moon', 'Chitra': 'Mars', 'Swati': 'Rahu',
+        'Hasta': 'Moon', 'Chitra': 'Mars', 'Swati': 'Rahu', 'Svati': 'Rahu',
         'Vishakha': 'Jupiter', 'Anuradha': 'Saturn', 'Jyeshtha': 'Mercury',
         'Mula': 'Ketu', 'Purva Ashadha': 'Venus', 'Uttara Ashadha': 'Sun',
         'Shravana': 'Moon', 'Dhanishta': 'Mars', 'Shatabhisha': 'Rahu',
@@ -652,6 +652,72 @@ const PlayerDetailPanel = ({ player, matchChart, initialTab = 0, hideHeader = fa
     const chartData = useMemo(() => player.birthChart?.data || player.birthChart, [player.birthChart]);
     const matchData = useMemo(() => matchChart?.data || matchChart, [matchChart]);
 
+    const currentMatchNakshatra = useMemo(() => {
+        if (!matchData) return '';
+        const nak = matchData.nakshatra || matchData.moonNakshatra || matchData.ascendant?.nakshatra;
+        if (!nak) return '';
+        if (typeof nak === 'string') return nak;
+        return nak.name || nak.english || nak.tamil || '';
+    }, [matchData]);
+
+    const currentMatchRasiLord = useMemo(() => {
+        if (!matchData) return '';
+        const moonObj = matchData.moonSign || matchData.planets?.Moon;
+        if (moonObj?.lord) return moonObj.lord;
+        const signName = typeof moonObj === 'string' ? moonObj : (moonObj?.english || moonObj?.name || moonObj?.sign || '');
+        const sId = getSignId(signName);
+        return sId ? (signLords[sId] || '') : '';
+    }, [matchData]);
+
+    const currentMatchNakLord = useMemo(() => {
+        if (!currentMatchNakshatra) return '';
+        const lord = getNakshatraLordHelper(currentMatchNakshatra);
+        return lord && lord !== '-' ? lord : '';
+    }, [currentMatchNakshatra]);
+
+    const [bblStats, setBblStats] = useState(null);
+    const [bblLoading, setBblLoading] = useState(false);
+    const [bblError, setBblError] = useState('');
+    const [selectedNakFilter, setSelectedNakFilter] = useState('CURRENT');
+    const [selectedRlFilter, setSelectedRlFilter] = useState('ALL');
+    const [selectedNlFilter, setSelectedNlFilter] = useState('ALL');
+
+    useEffect(() => {
+        setBblStats(null);
+        setBblError('');
+        setSelectedNakFilter(currentMatchNakshatra ? 'CURRENT' : 'ALL');
+        setSelectedRlFilter('ALL');
+        setSelectedNlFilter('ALL');
+    }, [player?.name, currentMatchNakshatra]);
+
+    useEffect(() => {
+        if (tabIndex !== 3 || !player?.name) return;
+        let cancelled = false;
+        const fetchBblStats = async () => {
+            setBblLoading(true);
+            setBblError('');
+            try {
+                const apiBase = import.meta.env.VITE_BACKEND_URL || (typeof window !== 'undefined' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1' ? '' : 'http://localhost:5001');
+                const authToken = localStorage.getItem('token');
+                const res = await axios.get(`${apiBase}/api/players/bbl-stats`, {
+                    params: { name: player.name, nakshatra: currentMatchNakshatra },
+                    headers: authToken ? { 'x-auth-token': authToken } : {}
+                });
+                if (!cancelled) {
+                    setBblStats(res.data?.data || null);
+                }
+            } catch (err) {
+                if (!cancelled) {
+                    setBblError(err.response?.data?.msg || 'Failed to load old stats');
+                }
+            } finally {
+                if (!cancelled) setBblLoading(false);
+            }
+        };
+        fetchBblStats();
+        return () => { cancelled = true; };
+    }, [tabIndex, player?.name, currentMatchNakshatra]);
+
 
     // Local Prediction Calculation as fallback
     const batsmanPred = useMemo(() => {
@@ -780,6 +846,7 @@ const PlayerDetailPanel = ({ player, matchChart, initialTab = 0, hideHeader = fa
                 <Tab label="Rasi Chart" />
                 <Tab label="கிரக நிலைகள்" />
                 <Tab label="Panchangam" />
+                <Tab label="📊 Old Stats" />
             </Tabs>
 
             {/* Debug JSON Toggle */}
@@ -973,6 +1040,300 @@ const PlayerDetailPanel = ({ player, matchChart, initialTab = 0, hideHeader = fa
 
             {tabIndex === 1 && <QuickSummaryTable data={chartData || player.birthChart} hideHeader={hideHeader} />}
             {tabIndex === 2 && <PanchangamGrid panchangam={chartData?.panchangam || player.birthChart?.panchangam} birthData={player.birthData} hideHeader={hideHeader} />}
+            {tabIndex === 3 && (
+                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    {bblLoading ? (
+                        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', py: 4, gap: 1.5 }}>
+                            <CircularProgress size={22} />
+                            <Typography variant="body2" color="text.secondary">Loading BBL Nakshatra Stats...</Typography>
+                        </Box>
+                    ) : bblError ? (
+                        <Alert severity="error">{bblError}</Alert>
+                    ) : !bblStats || bblStats.overall?.matches === 0 ? (
+                        <Alert severity="info">
+                            "{player.name}"-க்கு BBL historical CSV-ல் பழைய போட்டிகள் எதுவும் இல்லை.
+                        </Alert>
+                    ) : (
+                        <>
+                            {/* Overall + Current Match Nakshatra Summary Cards */}
+                            <Grid container spacing={1.5}>
+                                <Grid item xs={12} md={currentMatchNakshatra ? 6 : 12}>
+                                    <Paper elevation={0} sx={{ p: 1.5, borderRadius: 2, border: '1px solid #E2E8F0', bgcolor: '#F8FAFC' }}>
+                                        <Typography variant="caption" fontWeight="bold" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
+                                            🏏 OVERALL BBL CAREER ({bblStats.matchedPlayerNames?.join(', ')})
+                                        </Typography>
+                                        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5 }}>
+                                            <Typography variant="body2"><b>Matches:</b> {bblStats.overall.matches}</Typography>
+                                            <Typography variant="body2"><b>Runs:</b> {bblStats.overall.runs}</Typography>
+                                            <Typography variant="body2"><b>Avg:</b> {bblStats.overall.average}</Typography>
+                                            <Typography variant="body2"><b>SR:</b> {bblStats.overall.strikeRate}</Typography>
+                                            <Typography variant="body2"><b>Best:</b> {bblStats.overall.highestRuns}</Typography>
+                                            <Typography variant="body2"><b>Wkts:</b> {bblStats.overall.wickets}</Typography>
+                                        </Box>
+                                    </Paper>
+                                </Grid>
+
+                                {currentMatchNakshatra && bblStats.currentNakshatraStats && (
+                                    <Grid item xs={12} md={6}>
+                                        <Paper elevation={0} sx={{ p: 1.5, borderRadius: 2, border: '1.5px solid #10B981', bgcolor: '#ECFDF5' }}>
+                                            <Typography variant="caption" fontWeight="bold" sx={{ color: '#047857', display: 'block', mb: 0.5 }}>
+                                                🎯 TODAY&apos;S MATCH NAKSHATRA: {nakshatraTamilMap[currentMatchNakshatra] || currentMatchNakshatra}
+                                            </Typography>
+                                            {bblStats.currentNakshatraStats.matches > 0 ? (
+                                                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, color: '#065F46' }}>
+                                                    <Typography variant="body2"><b>Matches:</b> {bblStats.currentNakshatraStats.matches}</Typography>
+                                                    <Typography variant="body2"><b>Runs:</b> {bblStats.currentNakshatraStats.runs}</Typography>
+                                                    <Typography variant="body2"><b>Avg:</b> {bblStats.currentNakshatraStats.average}</Typography>
+                                                    <Typography variant="body2"><b>SR:</b> {bblStats.currentNakshatraStats.strikeRate}</Typography>
+                                                    <Typography variant="body2"><b>Best:</b> {bblStats.currentNakshatraStats.highestRuns}</Typography>
+                                                    <Typography variant="body2"><b>Wkts:</b> {bblStats.currentNakshatraStats.wickets}</Typography>
+                                                </Box>
+                                            ) : (
+                                                <Typography variant="body2" sx={{ color: '#065F46' }}>
+                                                    {nakshatraTamilMap[currentMatchNakshatra] || currentMatchNakshatra} நட்சத்திரத்தில் இதுவரை BBL போட்டி இல்லை.
+                                                </Typography>
+                                            )}
+                                        </Paper>
+                                    </Grid>
+                                )}
+                            </Grid>
+
+                            {/* Nakshatra-wise Breakdown Table */}
+                            <Box>
+                                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1, flexWrap: 'wrap', gap: 1 }}>
+                                    <Typography variant="subtitle2" fontWeight="bold">
+                                        🌙 நட்சத்திரம் வாரியான செயல்பாடு (Click Nakshatra to Filter)
+                                    </Typography>
+                                    <Box sx={{ display: 'flex', gap: 0.8 }}>
+                                        {currentMatchNakshatra && (
+                                            <Button
+                                                size="small"
+                                                variant={selectedNakFilter === 'CURRENT' ? 'contained' : 'outlined'}
+                                                onClick={() => setSelectedNakFilter('CURRENT')}
+                                                sx={{ fontSize: '0.7rem', py: 0.2, textTransform: 'none', bgcolor: selectedNakFilter === 'CURRENT' ? '#059669' : undefined }}
+                                            >
+                                                🎯 {nakshatraTamilMap[currentMatchNakshatra] || currentMatchNakshatra} Only
+                                            </Button>
+                                        )}
+                                        <Button
+                                            size="small"
+                                            variant={selectedNakFilter === 'ALL' ? 'contained' : 'outlined'}
+                                            onClick={() => setSelectedNakFilter('ALL')}
+                                            sx={{ fontSize: '0.7rem', py: 0.2, textTransform: 'none' }}
+                                        >
+                                            All ({bblStats.overall.matches})
+                                        </Button>
+                                    </Box>
+                                </Box>
+                                <TableContainer component={Paper} elevation={0} sx={{ border: '1px solid #E2E8F0', borderRadius: 2, maxHeight: 240, overflowY: 'auto', overflowX: 'auto' }}>
+                                    <Table size="small" stickyHeader>
+                                        <TableHead>
+                                            <TableRow>
+                                                <TableCell sx={{ fontWeight: 'bold', bgcolor: '#1E293B', color: '#fff' }}>நட்சத்திரம்</TableCell>
+                                                <TableCell align="center" sx={{ fontWeight: 'bold', bgcolor: '#1E293B', color: '#fff' }}>M</TableCell>
+                                                <TableCell align="center" sx={{ fontWeight: 'bold', bgcolor: '#1E293B', color: '#fff' }}>Runs</TableCell>
+                                                <TableCell align="center" sx={{ fontWeight: 'bold', bgcolor: '#1E293B', color: '#fff' }}>Avg</TableCell>
+                                                <TableCell align="center" sx={{ fontWeight: 'bold', bgcolor: '#1E293B', color: '#fff' }}>SR</TableCell>
+                                                <TableCell align="center" sx={{ fontWeight: 'bold', bgcolor: '#1E293B', color: '#fff' }}>Best</TableCell>
+                                                <TableCell align="center" sx={{ fontWeight: 'bold', bgcolor: '#1E293B', color: '#fff' }}>Wkts</TableCell>
+                                            </TableRow>
+                                        </TableHead>
+                                        <TableBody>
+                                            {bblStats.byNakshatra.map((n) => {
+                                                const isActive = selectedNakFilter === n.nakshatra || (selectedNakFilter === 'CURRENT' && n.isCurrentMatchNakshatra);
+                                                const rlShorts = [...new Set((n.moonSigns || []).map(s => {
+                                                    const lord = signLords[getSignId(s)];
+                                                    return planetShortTamilMap[lord] || signLordsTamil[lord] || lord;
+                                                }).filter(Boolean))];
+                                                const nlEng = getNakshatraLordHelper(n.nakshatra);
+                                                const nlShort = planetShortTamilMap[nlEng] || signLordsTamil[nlEng] || nlEng;
+                                                const rlNlLabel = rlShorts.length > 0 && nlShort ? `${rlShorts.join(',')}/${nlShort}` : (nlShort || '');
+                                                return (
+                                                    <TableRow
+                                                        key={n.nakshatra}
+                                                        hover
+                                                        onClick={() => setSelectedNakFilter(n.nakshatra)}
+                                                        sx={{
+                                                            cursor: 'pointer',
+                                                            bgcolor: isActive ? '#DCFCE7' : n.isCurrentMatchNakshatra ? '#ECFDF5' : 'inherit'
+                                                        }}
+                                                    >
+                                                        <TableCell sx={{ fontWeight: n.isCurrentMatchNakshatra ? 'bold' : 600 }}>
+                                                            {n.isCurrentMatchNakshatra ? '🎯 ' : ''}{nakshatraTamilMap[n.nakshatra] || n.nakshatra}
+                                                            {rlNlLabel && (
+                                                                <span style={{ marginLeft: 6, fontSize: '0.72rem', color: '#475569', fontWeight: 700 }}>
+                                                                    ({rlNlLabel})
+                                                                </span>
+                                                            )}
+                                                        </TableCell>
+                                                        <TableCell align="center">{n.matches}</TableCell>
+                                                        <TableCell align="center" sx={{ fontWeight: 'bold', color: '#059669' }}>{n.runs}</TableCell>
+                                                        <TableCell align="center">{n.average}</TableCell>
+                                                        <TableCell align="center">{n.strikeRate}</TableCell>
+                                                        <TableCell align="center">{n.highestRuns}</TableCell>
+                                                        <TableCell align="center" sx={{ fontWeight: 'bold', color: '#7C3AED' }}>{n.wickets}</TableCell>
+                                                    </TableRow>
+                                                );
+                                            })}
+                                        </TableBody>
+                                    </Table>
+                                </TableContainer>
+                            </Box>
+
+                            {/* Match-by-Match History Table */}
+                            {(() => {
+                                const filteredMatches = bblStats.matches.filter(m => {
+                                    const mRlEng = signLords[getSignId(m.moonSign)] || '';
+                                    const mNlEng = getNakshatraLordHelper(m.moonNakshatra) || '';
+                                    if (selectedRlFilter !== 'ALL' && mRlEng !== selectedRlFilter) return false;
+                                    if (selectedNlFilter !== 'ALL' && mNlEng !== selectedNlFilter) return false;
+                                    if (selectedNakFilter === 'CURRENT') return m.isCurrentMatchNakshatra;
+                                    if (selectedNakFilter !== 'ALL') return m.moonNakshatra === selectedNakFilter;
+                                    return true;
+                                });
+                                const fRuns = filteredMatches.reduce((a, m) => a + m.runs, 0);
+                                const fBalls = filteredMatches.reduce((a, m) => a + m.balls, 0);
+                                const fWkts = filteredMatches.reduce((a, m) => a + m.wickets, 0);
+                                const fSr = fBalls > 0 ? ((fRuns / fBalls) * 100).toFixed(1) : '0.0';
+                                const todayRlShort = planetShortTamilMap[currentMatchRasiLord] || signLordsTamil[currentMatchRasiLord] || currentMatchRasiLord;
+                                const todayNlShort = planetShortTamilMap[currentMatchNakLord] || signLordsTamil[currentMatchNakLord] || currentMatchNakLord;
+                                const isTodayRlNlActive = Boolean(
+                                    currentMatchRasiLord && currentMatchNakLord &&
+                                    selectedNakFilter === 'ALL' &&
+                                    selectedRlFilter === currentMatchRasiLord &&
+                                    selectedNlFilter === currentMatchNakLord
+                                );
+
+                                return (
+                            <Box>
+                                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1, flexWrap: 'wrap', gap: 1 }}>
+                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                                        <Typography variant="subtitle2" fontWeight="bold">
+                                            📋 போட்டி வாரியான விவரம்
+                                        </Typography>
+                                        <Chip
+                                            size="small"
+                                            label={`${filteredMatches.length}M • ${fRuns}R (SR ${fSr}) • ${fWkts}W`}
+                                            sx={{ height: 20, fontSize: '0.68rem', fontWeight: 'bold', bgcolor: '#E0F2FE', color: '#0369A1' }}
+                                        />
+                                    </Box>
+                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.8, flexWrap: 'wrap' }}>
+                                        {currentMatchRasiLord && currentMatchNakLord && (
+                                            <Button
+                                                size="small"
+                                                variant={isTodayRlNlActive ? 'contained' : 'outlined'}
+                                                onClick={() => {
+                                                    setSelectedNakFilter('ALL');
+                                                    setSelectedRlFilter(currentMatchRasiLord);
+                                                    setSelectedNlFilter(currentMatchNakLord);
+                                                }}
+                                                sx={{
+                                                    fontSize: '0.7rem',
+                                                    py: 0.25,
+                                                    textTransform: 'none',
+                                                    fontWeight: 'bold',
+                                                    bgcolor: isTodayRlNlActive ? '#7C3AED' : 'transparent',
+                                                    borderColor: '#7C3AED',
+                                                    color: isTodayRlNlActive ? '#fff' : '#7C3AED'
+                                                }}
+                                            >
+                                                🎯 {todayRlShort}/{todayNlShort}
+                                            </Button>
+                                        )}
+                                        <Select
+                                            size="small"
+                                            value={selectedRlFilter}
+                                            onChange={(e) => { setSelectedNakFilter('ALL'); setSelectedRlFilter(e.target.value); }}
+                                            MenuProps={{ sx: { zIndex: 10000 } }}
+                                            sx={{ fontSize: '0.72rem', height: 26, bgcolor: '#fff' }}
+                                        >
+                                            <MenuItem value="ALL" sx={{ fontSize: '0.75rem' }}>RL: All</MenuItem>
+                                            {['Sun', 'Moon', 'Mars', 'Mercury', 'Jupiter', 'Venus', 'Saturn'].map(pl => (
+                                                <MenuItem key={pl} value={pl} sx={{ fontSize: '0.75rem' }}>
+                                                    RL: {planetShortTamilMap[pl] || signLordsTamil[pl] || pl}
+                                                </MenuItem>
+                                            ))}
+                                        </Select>
+                                        <Select
+                                            size="small"
+                                            value={selectedNlFilter}
+                                            onChange={(e) => { setSelectedNakFilter('ALL'); setSelectedNlFilter(e.target.value); }}
+                                            MenuProps={{ sx: { zIndex: 10000 } }}
+                                            sx={{ fontSize: '0.72rem', height: 26, bgcolor: '#fff' }}
+                                        >
+                                            <MenuItem value="ALL" sx={{ fontSize: '0.75rem' }}>NL: All</MenuItem>
+                                            {['Ketu', 'Venus', 'Sun', 'Moon', 'Mars', 'Rahu', 'Jupiter', 'Saturn', 'Mercury'].map(pl => (
+                                                <MenuItem key={pl} value={pl} sx={{ fontSize: '0.75rem' }}>
+                                                    NL: {planetShortTamilMap[pl] || signLordsTamil[pl] || pl}
+                                                </MenuItem>
+                                            ))}
+                                        </Select>
+                                        {(selectedNakFilter !== 'ALL' || selectedRlFilter !== 'ALL' || selectedNlFilter !== 'ALL') && (
+                                            <Button
+                                                size="small"
+                                                variant="text"
+                                                onClick={() => {
+                                                    setSelectedNakFilter('ALL');
+                                                    setSelectedRlFilter('ALL');
+                                                    setSelectedNlFilter('ALL');
+                                                }}
+                                                sx={{ fontSize: '0.7rem', minWidth: 0, px: 0.8, py: 0.2, textTransform: 'none' }}
+                                            >
+                                                Reset
+                                            </Button>
+                                        )}
+                                    </Box>
+                                </Box>
+                                <TableContainer component={Paper} elevation={0} sx={{ border: '1px solid #E2E8F0', borderRadius: 2, maxHeight: 280, overflowY: 'auto', overflowX: 'auto' }}>
+                                    <Table size="small" stickyHeader>
+                                        <TableHead>
+                                            <TableRow>
+                                                <TableCell sx={{ fontWeight: 'bold', bgcolor: '#F1F5F9', color: '#1E293B' }}>Date</TableCell>
+                                                <TableCell sx={{ fontWeight: 'bold', bgcolor: '#F1F5F9', color: '#1E293B' }}>Opponent</TableCell>
+                                                <TableCell sx={{ fontWeight: 'bold', bgcolor: '#F1F5F9', color: '#1E293B' }}>Venue</TableCell>
+                                                <TableCell sx={{ fontWeight: 'bold', bgcolor: '#F1F5F9', color: '#1E293B' }}>நட்சத்திரம்</TableCell>
+                                                <TableCell align="center" sx={{ fontWeight: 'bold', bgcolor: '#F1F5F9', color: '#1E293B' }}>Runs (Balls)</TableCell>
+                                                <TableCell align="center" sx={{ fontWeight: 'bold', bgcolor: '#F1F5F9', color: '#1E293B' }}>Wkts</TableCell>
+                                            </TableRow>
+                                        </TableHead>
+                                        <TableBody>
+                                            {filteredMatches.map((m, idx) => {
+                                                    const mRlEng = signLords[getSignId(m.moonSign)];
+                                                    const mNlEng = getNakshatraLordHelper(m.moonNakshatra);
+                                                    const mRlShort = planetShortTamilMap[mRlEng] || signLordsTamil[mRlEng] || mRlEng;
+                                                    const mNlShort = planetShortTamilMap[mNlEng] || signLordsTamil[mNlEng] || mNlEng;
+                                                    return (
+                                                    <TableRow key={`${m.matchId}-${idx}`} sx={{ bgcolor: m.isCurrentMatchNakshatra ? '#F0FDF4' : 'inherit' }}>
+                                                        <TableCell sx={{ fontSize: '0.75rem', whiteSpace: 'nowrap' }}>{m.date}</TableCell>
+                                                        <TableCell sx={{ fontSize: '0.75rem' }}>{m.opponent}</TableCell>
+                                                        <TableCell sx={{ fontSize: '0.72rem', color: 'text.secondary' }}>{m.venue}</TableCell>
+                                                        <TableCell sx={{ fontSize: '0.75rem', fontWeight: m.isCurrentMatchNakshatra ? 'bold' : 500 }}>
+                                                            {m.isCurrentMatchNakshatra ? '🎯 ' : ''}{nakshatraTamilMap[m.moonNakshatra] || m.moonNakshatra}
+                                                            {mRlShort && mNlShort && (
+                                                                <span style={{ marginLeft: 5, fontSize: '0.7rem', color: '#475569', fontWeight: 700 }}>
+                                                                    ({mRlShort}/{mNlShort})
+                                                                </span>
+                                                            )}
+                                                        </TableCell>
+                                                        <TableCell align="center" sx={{ fontWeight: 'bold', color: m.runs >= 30 ? '#059669' : 'inherit' }}>
+                                                            {m.runs} ({m.balls})
+                                                        </TableCell>
+                                                        <TableCell align="center" sx={{ fontWeight: 'bold', color: m.wickets >= 2 ? '#7C3AED' : 'inherit' }}>
+                                                            {m.wickets}
+                                                        </TableCell>
+                                                    </TableRow>
+                                                    );
+                                                })}
+                                        </TableBody>
+                                    </Table>
+                                </TableContainer>
+                            </Box>
+                                );
+                            })()}
+                        </>
+                    )}
+                </Box>
+            )}
         </Box>
     );
 };
@@ -1106,6 +1467,23 @@ const PlayerRow = ({ player, matchChart, isSelected, onSelect, onEdit, onViewCha
                             }}
                         >
                             Rasi Details
+                        </Button>
+                        <Button
+                            variant="outlined"
+                            size="small"
+                            onClick={(e) => { e.stopPropagation(); onViewChart(player, 3); }}
+                            sx={{
+                                color: '#4338CA',
+                                borderColor: '#A5B4FC',
+                                fontWeight: 'bold',
+                                fontSize: '0.7rem',
+                                padding: '2px 8px',
+                                minWidth: 'auto',
+                                textTransform: 'none',
+                                '&:hover': { bgcolor: 'rgba(67, 56, 202, 0.08)', borderColor: '#4338CA' }
+                            }}
+                        >
+                            📊 Old Stats
                         </Button>
 
                         {matchChart && isSelected && (
@@ -2430,6 +2808,26 @@ const MatchWizardDialog = (props) => {
                                                                                 fontWeight: 900,
                                                                                 bgcolor: '#10B981',
                                                                                 color: '#fff'
+                                                                            }}
+                                                                        />
+                                                                    )}
+                                                                    {onOpenPlayerChart && (
+                                                                        <Chip
+                                                                            size="small"
+                                                                            label="📊 Stats"
+                                                                            onClick={(e) => {
+                                                                                e.stopPropagation();
+                                                                                onOpenPlayerChart(p, matchChart, 3);
+                                                                            }}
+                                                                            sx={{
+                                                                                height: 18,
+                                                                                fontSize: '0.58rem',
+                                                                                fontWeight: 800,
+                                                                                bgcolor: '#EEF2FF',
+                                                                                color: '#4338CA',
+                                                                                border: '1px solid #C7D2FE',
+                                                                                cursor: 'pointer',
+                                                                                '&:hover': { bgcolor: '#E0E7FF' }
                                                                             }}
                                                                         />
                                                                     )}
@@ -4492,10 +4890,10 @@ const UserDashboard = ({ hideHeader = false, initialAnalysisMatch = null, onAnal
                             onSave={handleOpenSaveDialog}
                             initialAnalysisMatch={initialAnalysisMatch}
                             onAnalysisMatchConsumed={onAnalysisMatchConsumed}
-                            onOpenPlayerChart={(player, activeMatchChart) => {
+                            onOpenPlayerChart={(player, activeMatchChart, tabIdx = 0) => {
                                 if (activeMatchChart) setMatchChart(activeMatchChart);
                                 setChartPopupPlayer(player);
-                                setChartPopupTab(0);
+                                setChartPopupTab(tabIdx);
                                 setChartPopupOpen(true);
                             }}
                         />
