@@ -251,11 +251,13 @@ const fetchPlayerDetails = async (player) => {
  */
 const fetchSquads = async (matchId, includeDetails = false, forceRefresh = false) => {
     const cacheKey = String(matchId);
-    // Check squad cache: 24h if Playing XI is populated, 2m if pre-toss (playing_xi empty)
+    // Check squad cache: 24h if Playing XI (<= 12) is populated, 2m if pre-toss (playing_xi empty)
     const cachedSquad = !forceRefresh ? squadCache.get(cacheKey) : null;
     const hasPlayingXI = Boolean(
         cachedSquad?.data?.teams?.team1?.playing_xi?.length > 0 &&
-        cachedSquad?.data?.teams?.team2?.playing_xi?.length > 0
+        cachedSquad?.data?.teams?.team1?.playing_xi?.length <= 12 &&
+        cachedSquad?.data?.teams?.team2?.playing_xi?.length > 0 &&
+        cachedSquad?.data?.teams?.team2?.playing_xi?.length <= 12
     );
     const cacheTtl = hasPlayingXI ? 86400000 : 120000;
     if (cachedSquad && (Date.now() - cachedSquad.lastUpdated < cacheTtl)) {
@@ -294,7 +296,8 @@ const fetchSquads = async (matchId, includeDetails = false, forceRefresh = false
                     return cClass.includes('w-1/2');
                 });
                 if (cols.length === 2) {
-                    flexRows.push([$(cols[0]), $(cols[1])]);
+                    const heading = clean($(el).prev().text()).toLowerCase();
+                    flexRows.push({ heading, cols: [$(cols[0]), $(cols[1])] });
                 }
             }
         });
@@ -325,12 +328,48 @@ const fetchSquads = async (matchId, includeDetails = false, forceRefresh = false
             return people;
         };
 
-        const playing_xi_1 = flexRows[0] ? getPeople(flexRows[0][0]) : [];
-        const playing_xi_2 = flexRows[0] ? getPeople(flexRows[0][1]) : [];
-        const bench_1 = flexRows[1] ? getPeople(flexRows[1][0]) : [];
-        const bench_2 = flexRows[1] ? getPeople(flexRows[1][1]) : [];
-        const support_1 = flexRows[2] ? getPeople(flexRows[2][0]) : [];
-        const support_2 = flexRows[2] ? getPeople(flexRows[2][1]) : [];
+        let playing_xi_1 = [];
+        let playing_xi_2 = [];
+        let bench_1 = [];
+        let bench_2 = [];
+        let support_1 = [];
+        let support_2 = [];
+
+        const hasExplicitPlayingXiRow = flexRows.some(r => /playing\s*(xi|11)/i.test(r.heading));
+        if (hasExplicitPlayingXiRow) {
+            flexRows.forEach(r => {
+                const p1 = getPeople(r.cols[0]);
+                const p2 = getPeople(r.cols[1]);
+                if (/playing\s*(xi|11)/i.test(r.heading)) {
+                    playing_xi_1.push(...p1);
+                    playing_xi_2.push(...p2);
+                } else if (/support|staff/i.test(r.heading)) {
+                    support_1.push(...p1);
+                    support_2.push(...p2);
+                } else {
+                    // substitutes, bench, squad
+                    bench_1.push(...p1);
+                    bench_2.push(...p2);
+                }
+            });
+        } else {
+            // Pre-toss fallback: if row 0 has <= 12 players it's XI, otherwise it's full Squad (bench)
+            const r0p1 = flexRows[0] ? getPeople(flexRows[0].cols[0]) : [];
+            const r0p2 = flexRows[0] ? getPeople(flexRows[0].cols[1]) : [];
+            if (r0p1.length <= 12 && r0p2.length <= 12 && !/squad|bench/i.test(flexRows[0]?.heading || '')) {
+                playing_xi_1 = r0p1;
+                playing_xi_2 = r0p2;
+                bench_1 = flexRows[1] ? getPeople(flexRows[1].cols[0]) : [];
+                bench_2 = flexRows[1] ? getPeople(flexRows[1].cols[1]) : [];
+                support_1 = flexRows[2] ? getPeople(flexRows[2].cols[0]) : [];
+                support_2 = flexRows[2] ? getPeople(flexRows[2].cols[1]) : [];
+            } else {
+                bench_1 = r0p1;
+                bench_2 = r0p2;
+                support_1 = flexRows[1] ? getPeople(flexRows[1].cols[0]) : [];
+                support_2 = flexRows[1] ? getPeople(flexRows[1].cols[1]) : [];
+            }
+        }
 
         if (includeDetails) {
             const allPlayers = [

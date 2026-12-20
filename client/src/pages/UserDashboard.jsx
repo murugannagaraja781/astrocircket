@@ -1927,6 +1927,49 @@ const MatchWizardDialog = (props) => {
     const [liveMatchesList, setLiveMatchesList] = useState([]);
     const [liveScoreInfo, setLiveScoreInfo] = useState(null);
     const [liveScoreLoading, setLiveScoreLoading] = useState(false);
+    const [syncingPlaying11, setSyncingPlaying11] = useState(false);
+
+    const handleSyncLivePlaying11 = async () => {
+        if (!liveCricbuzzId) return;
+        setSyncingPlaying11(true);
+        try {
+            const authToken = token || localStorage.getItem('token');
+            const baseUrl = import.meta.env.VITE_BACKEND_URL || (typeof window !== 'undefined' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1' ? '' : 'http://localhost:5001');
+            const activeMatch = liveMatchesList.find(m => String(m.match_id) === String(liveCricbuzzId));
+            const matchTitle = activeMatch?.title || initialAnalysisMatch?.title || '';
+
+            // 1. Force refresh squad & Playing 11 on server
+            const syncRes = await axios.post(`${baseUrl}/api/players/sync-live-squad`, {
+                matchId: liveCricbuzzId,
+                matchTitle,
+                forceRefresh: true
+            }, {
+                headers: { 'x-auth-token': authToken }
+            });
+
+            // 2. Reload updated groups into UI state
+            const grpRes = await axios.get(`${baseUrl}/api/groups`, {
+                headers: { 'x-auth-token': authToken }
+            });
+            if (Array.isArray(grpRes.data) && typeof setGroups === 'function') {
+                setGroups(grpRes.data);
+            }
+
+            const synced = syncRes.data?.syncedGroups;
+            if (Array.isArray(synced) && synced.length >= 2) {
+                setTeamA(synced[0].id);
+                setTeamB(synced[1].id);
+            }
+
+            // 3. Also refresh live score
+            await fetchLiveScoreForMatch(liveCricbuzzId);
+        } catch (err) {
+            console.error('Sync Playing 11 error:', err);
+            alert(err.response?.data?.msg || 'Failed to sync Playing 11');
+        } finally {
+            setSyncingPlaying11(false);
+        }
+    };
 
     const fetchLiveScoreForMatch = async (cbId) => {
         if (!cbId) return;
@@ -3148,15 +3191,39 @@ const MatchWizardDialog = (props) => {
                                             <Typography variant="caption" fontWeight="900" sx={{ color: '#065F46', fontSize: '0.75rem' }}>
                                                 🔴 Live Batsmen & Bowler
                                             </Typography>
-                                            <Button
-                                                size="small"
-                                                variant="text"
-                                                disabled={!liveCricbuzzId || liveScoreLoading}
-                                                onClick={() => fetchLiveScoreForMatch(liveCricbuzzId)}
-                                                sx={{ minWidth: 0, px: 0.6, py: 0.1, fontSize: '0.65rem', fontWeight: 'bold', color: '#059669', textTransform: 'none' }}
-                                            >
-                                                {liveScoreLoading ? 'Syncing...' : '🔄 Fetch'}
-                                            </Button>
+                                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.4 }}>
+                                                <Tooltip title="Sync exact Playing 11 for this match" arrow>
+                                                    <Button
+                                                        size="small"
+                                                        variant="outlined"
+                                                        disabled={!liveCricbuzzId || syncingPlaying11}
+                                                        onClick={handleSyncLivePlaying11}
+                                                        sx={{
+                                                            minWidth: 0,
+                                                            px: 0.7,
+                                                            py: 0.1,
+                                                            fontSize: '0.62rem',
+                                                            fontWeight: 800,
+                                                            color: '#B91C1C',
+                                                            borderColor: '#FCA5A5',
+                                                            bgcolor: '#FEF2F2',
+                                                            textTransform: 'none',
+                                                            '&:hover': { bgcolor: '#FEE2E2', borderColor: '#EF4444' }
+                                                        }}
+                                                    >
+                                                        {syncingPlaying11 ? '11s...' : '⚡ Sync 11s'}
+                                                    </Button>
+                                                </Tooltip>
+                                                <Button
+                                                    size="small"
+                                                    variant="text"
+                                                    disabled={!liveCricbuzzId || liveScoreLoading}
+                                                    onClick={() => fetchLiveScoreForMatch(liveCricbuzzId)}
+                                                    sx={{ minWidth: 0, px: 0.6, py: 0.1, fontSize: '0.65rem', fontWeight: 'bold', color: '#059669', textTransform: 'none' }}
+                                                >
+                                                    {liveScoreLoading ? 'Syncing...' : '🔄 Fetch'}
+                                                </Button>
+                                            </Box>
                                         </Box>
 
                                         {liveMatchesList.length > 0 && (
