@@ -681,6 +681,7 @@ const PlayerDetailPanel = ({ player, matchChart, initialTab = 0, hideHeader = fa
     const [selectedNakFilter, setSelectedNakFilter] = useState('CURRENT');
     const [selectedRlFilter, setSelectedRlFilter] = useState('ALL');
     const [selectedNlFilter, setSelectedNlFilter] = useState('ALL');
+    const [selectedMatchType, setSelectedMatchType] = useState('ALL');
 
     useEffect(() => {
         setBblStats(null);
@@ -688,6 +689,7 @@ const PlayerDetailPanel = ({ player, matchChart, initialTab = 0, hideHeader = fa
         setSelectedNakFilter(currentMatchNakshatra ? 'CURRENT' : 'ALL');
         setSelectedRlFilter('ALL');
         setSelectedNlFilter('ALL');
+        setSelectedMatchType('ALL');
     }, [player?.name, currentMatchNakshatra]);
 
     useEffect(() => {
@@ -700,7 +702,7 @@ const PlayerDetailPanel = ({ player, matchChart, initialTab = 0, hideHeader = fa
                 const apiBase = import.meta.env.VITE_BACKEND_URL || (typeof window !== 'undefined' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1' ? '' : 'http://localhost:5001');
                 const authToken = localStorage.getItem('token');
                 const res = await axios.get(`${apiBase}/api/players/bbl-stats`, {
-                    params: { name: player.name, nakshatra: currentMatchNakshatra },
+                    params: { name: player.name, nakshatra: currentMatchNakshatra, matchType: selectedMatchType },
                     headers: authToken ? { 'x-auth-token': authToken } : {}
                 });
                 if (!cancelled) {
@@ -716,7 +718,7 @@ const PlayerDetailPanel = ({ player, matchChart, initialTab = 0, hideHeader = fa
         };
         fetchBblStats();
         return () => { cancelled = true; };
-    }, [tabIndex, player?.name, currentMatchNakshatra]);
+    }, [tabIndex, player?.name, currentMatchNakshatra, selectedMatchType]);
 
 
     // Local Prediction Calculation as fallback
@@ -1059,9 +1061,31 @@ const PlayerDetailPanel = ({ player, matchChart, initialTab = 0, hideHeader = fa
                             <Grid container spacing={1.5}>
                                 <Grid item xs={12} md={currentMatchNakshatra ? 6 : 12}>
                                     <Paper elevation={0} sx={{ p: 1.5, borderRadius: 2, border: '1px solid #E2E8F0', bgcolor: '#F8FAFC' }}>
-                                        <Typography variant="caption" fontWeight="bold" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
-                                            🏏 OVERALL BBL CAREER ({bblStats.matchedPlayerNames?.join(', ')})
-                                        </Typography>
+                                        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 0.5, mb: 0.5 }}>
+                                            <Typography variant="caption" fontWeight="bold" color="text.secondary">
+                                                🏏 CAREER STATS ({bblStats.matchedPlayerNames?.join(', ')})
+                                            </Typography>
+                                            {Array.isArray(bblStats.availableFormats) && bblStats.availableFormats.length > 1 && (
+                                                <Box sx={{ display: 'flex', gap: 0.4, flexWrap: 'wrap' }}>
+                                                    {['ALL', ...bblStats.availableFormats].map(fmt => (
+                                                        <Chip
+                                                            key={fmt}
+                                                            size="small"
+                                                            label={fmt}
+                                                            onClick={() => setSelectedMatchType(fmt)}
+                                                            sx={{
+                                                                height: 18,
+                                                                fontSize: '0.62rem',
+                                                                fontWeight: 'bold',
+                                                                cursor: 'pointer',
+                                                                bgcolor: selectedMatchType === fmt ? '#1E293B' : '#E2E8F0',
+                                                                color: selectedMatchType === fmt ? '#fff' : '#334155'
+                                                            }}
+                                                        />
+                                                    ))}
+                                                </Box>
+                                            )}
+                                        </Box>
                                         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5 }}>
                                             <Typography variant="body2"><b>Matches:</b> {bblStats.overall.matches}</Typography>
                                             <Typography variant="body2"><b>Runs:</b> {bblStats.overall.runs}</Typography>

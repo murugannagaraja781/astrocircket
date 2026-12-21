@@ -1170,19 +1170,20 @@ const clearLiveSquadCache = async (req, res) => {
     }
 };
 
-// Historical BBL Nakshatra-wise player stats
+// Historical Nakshatra-wise player stats (MongoDB Cricsheet 215k+ records with BBL CSV fallback)
 const getPlayerBblStats = async (req, res) => {
     try {
         const name = req.query?.name || '';
         const nakshatra = req.query?.nakshatra || '';
+        const matchType = req.query?.matchType || '';
         if (!name.trim()) {
             return res.status(400).json({ msg: 'Player name is required' });
         }
         const bblStatsService = require('../utils/bblStatsService');
-        const data = bblStatsService.getPlayerBblStats(name, nakshatra);
+        const data = await bblStatsService.getPlayerBblStats(name, nakshatra, matchType);
         res.json({ status: 'success', data });
     } catch (err) {
-        console.error('BBL stats error:', err.message);
+        console.error('Player historical stats error:', err.message);
         res.status(500).json({ msg: 'Failed to load player historical stats', error: err.message });
     }
 };

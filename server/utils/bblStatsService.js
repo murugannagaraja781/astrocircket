@@ -1,11 +1,13 @@
 const fs = require('fs');
 const path = require('path');
+const mongoose = require('mongoose');
+const PlayerMatchStats = require('../models/PlayerMatchStats');
 
 const CSV_PATH = path.join(__dirname, '..', 'data', 'bbl_663_matches_player_wise_data.csv');
 
 let cachedRows = null;
 
-// Normalize nakshatra variants (English / Tamil / alternate spellings) to canonical CSV English name
+// Normalize nakshatra variants (English / Tamil / alternate spellings) to canonical English name
 const NAKSHATRA_ALIASES = {
     'ashwini': 'ashwini', 'aswini': 'ashwini', 'அஸ்வினி': 'ashwini', 'அசுவினி': 'ashwini',
     'bharani': 'bharani', 'பரணி': 'bharani',
@@ -61,7 +63,7 @@ function parseCsvLine(line) {
     return result;
 }
 
-function loadRows() {
+function loadCsvRows() {
     if (cachedRows) return cachedRows;
     if (!fs.existsSync(CSV_PATH)) {
         cachedRows = [];
@@ -87,17 +89,15 @@ function loadRows() {
         rows.push({
             matchId: cols[0],
             date: cols[1],
+            matchType: 'T20',
+            event: 'Big Bash League',
             venue: cols[2],
-            team1,
-            team2,
-            tossWinner: cols[5],
-            firstBatting: cols[6],
+            playerTeam,
+            opponent,
             winner: cols[7],
             moonSign: cols[8],
             moonNakshatra: cols[9],
             moonNakshatraNorm: normalizeNakshatra(cols[9]),
-            playerTeam,
-            opponent,
             playerName: cols[11],
             playerNameLower: cols[11].toLowerCase(),
             runs: parseInt(cols[12], 10) || 0,
@@ -110,23 +110,14 @@ function loadRows() {
     return cachedRows;
 }
 
-function findPlayerRows(rawName) {
-    const rows = loadRows();
-    const cleaned = String(rawName || '')
-        .replace(/\(.*?\)/g, '')
-        .replace(/\*/g, '')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .toLowerCase();
+function findCsvPlayerRows(cleanedLower) {
+    const rows = loadCsvRows();
+    if (!cleanedLower) return [];
 
-    if (!cleaned) return [];
-
-    // 1. Exact match
-    let matched = rows.filter(r => r.playerNameLower === cleaned);
+    let matched = rows.filter(r => r.playerNameLower === cleanedLower);
     if (matched.length > 0) return matched;
 
-    // 2. Initial + Last Name match (e.g. "Cooper Connolly" -> initial "c", last "connolly" -> matches "C Connolly" / "CD Connolly")
-    const parts = cleaned.split(/\s+/).filter(Boolean);
+    const parts = cleanedLower.split(/\s+/).filter(Boolean);
     if (parts.length >= 2) {
         const firstInitial = parts[0][0];
         const lastName = parts[parts.length - 1];
@@ -134,14 +125,11 @@ function findPlayerRows(rawName) {
         matched = rows.filter(r => {
             const csvParts = r.playerNameLower.replace(/\./g, '').split(/\s+/).filter(Boolean);
             if (csvParts.length < 2) return false;
-            const csvLast = csvParts[csvParts.length - 1];
-            const csvFirst = csvParts[0];
-            return csvLast === lastName && csvFirst.startsWith(firstInitial);
+            return csvParts[csvParts.length - 1] === lastName && csvParts[0].startsWith(firstInitial);
         });
         if (matched.length > 0) return matched;
     }
 
-    // 3. Unambiguous last-name fallback
     const last = parts[parts.length - 1];
     if (last && last.length >= 4) {
         const lastMatches = rows.filter(r => {
@@ -149,12 +137,63 @@ function findPlayerRows(rawName) {
             return csvParts[csvParts.length - 1] === last;
         });
         const uniqueNames = new Set(lastMatches.map(r => r.playerNameLower));
-        if (uniqueNames.size === 1) {
-            return lastMatches;
-        }
+        if (uniqueNames.size === 1) return lastMatches;
     }
 
     return [];
+}
+
+async function findMongoPlayerRows(cleanedLower) {
+    if (mongoose.connection.readyState !== 1) return [];
+
+    // 1. Exact match
+    let docs = await PlayerMatchStats.find({ playerNameLower: cleanedLower }).lean();
+    if (docs.length === 0) {
+        const parts = cleanedLower.replace(/\./g, '').split(/\s+/).filter(Boolean);
+        if (parts.length >= 2) {
+            const firstInitial = parts[0][0];
+            const lastName = parts[parts.length - 1];
+            docs = await PlayerMatchStats.find({ lastName, firstInitial }).lean();
+            // If multiple distinct initials share firstInitial+lastName (e.g. AD Russell vs AK Russell), keep the primary player
+            if (docs.length > 0) {
+                const counts = new Map();
+                for (const d of docs) counts.set(d.playerNameLower, (counts.get(d.playerNameLower) || 0) + 1);
+                if (counts.size > 1) {
+                    const topName = [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
+                    docs = docs.filter(d => d.playerNameLower === topName);
+                }
+            }
+        }
+        if (docs.length === 0) {
+            const last = parts[parts.length - 1];
+            if (last && last.length >= 4) {
+                const lastDocs = await PlayerMatchStats.find({ lastName: last }).lean();
+                const uniqueNames = new Set(lastDocs.map(d => d.playerNameLower));
+                if (uniqueNames.size === 1) {
+                    docs = lastDocs;
+                }
+            }
+        }
+    }
+
+    return docs.map(d => ({
+        matchId: d.matchId,
+        date: d.date,
+        matchType: d.matchType || '',
+        event: d.event || '',
+        venue: d.venue || '',
+        playerTeam: d.team || '',
+        opponent: d.opponent || '',
+        winner: d.winner || '',
+        moonSign: d.moonSign || '',
+        moonNakshatra: d.moonNak || '',
+        moonNakshatraNorm: normalizeNakshatra(d.moonNak),
+        playerName: d.playerName,
+        playerNameLower: d.playerNameLower,
+        runs: Number(d.runs) || 0,
+        balls: Number(d.balls) || 0,
+        wickets: Number(d.wickets) || 0
+    }));
 }
 
 function aggregateStats(matchList) {
@@ -169,11 +208,28 @@ function aggregateStats(matchList) {
     return { matches, runs, balls, average, strikeRate, wickets, highestRuns, bestWickets };
 }
 
-function getPlayerBblStats(playerName, matchNakshatra = '') {
-    const matchedRows = findPlayerRows(playerName);
-    const matchedPlayerNames = [...new Set(matchedRows.map(r => r.playerName))];
+async function getPlayerBblStats(playerName, matchNakshatra = '', matchTypeFilter = '') {
+    const cleaned = String(playerName || '')
+        .replace(/\(.*?\)/g, '')
+        .replace(/\*/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
 
-    const sortedMatches = [...matchedRows].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    let matchedRows = cleaned ? await findMongoPlayerRows(cleaned) : [];
+    let source = 'mongodb';
+    if (matchedRows.length === 0 && cleaned) {
+        matchedRows = findCsvPlayerRows(cleaned);
+        source = 'csv';
+    }
+
+    const availableFormats = [...new Set(matchedRows.map(r => r.matchType).filter(Boolean))].sort();
+    const filteredByFormat = matchTypeFilter && matchTypeFilter !== 'ALL'
+        ? matchedRows.filter(r => r.matchType.toLowerCase() === matchTypeFilter.toLowerCase())
+        : matchedRows;
+
+    const matchedPlayerNames = [...new Set(filteredByFormat.map(r => r.playerName))];
+    const sortedMatches = [...filteredByFormat].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
     const overall = aggregateStats(sortedMatches);
 
     // Group by Moon_Nakshatra
@@ -211,6 +267,8 @@ function getPlayerBblStats(playerName, matchNakshatra = '') {
 
     return {
         queryName: playerName,
+        source,
+        availableFormats,
         matchedPlayerNames,
         overall,
         currentNakshatraStats,
@@ -218,6 +276,8 @@ function getPlayerBblStats(playerName, matchNakshatra = '') {
         matches: sortedMatches.map(m => ({
             matchId: m.matchId,
             date: m.date,
+            matchType: m.matchType,
+            event: m.event,
             venue: m.venue,
             opponent: m.opponent,
             playerTeam: m.playerTeam,
@@ -236,4 +296,3 @@ module.exports = {
     getPlayerBblStats,
     normalizeNakshatra
 };
-
